@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Indian Restaurant POS & Accounts</title>
+  <meta name="description" content="Free, Offline-Capable Restaurant POS and Excel Accounts System">
+  <meta name="theme-color" content="#1e293b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Restaurant POS">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.5">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192x192.png">
+</head>
+<body>
+
+  <!-- Top Header -->
+  <header class="app-header">
+    <div class="brand-section">
+      <div class="brand-logo">IR</div>
+      <div class="brand-text">
+        <h1>Indian Restaurant</h1>
+        <p>C.T. Road, Puri-2 • POS &amp; Accounts</p>
+      </div>
+    </div>
+    <div class="header-status-area">
+      <div id="connection-status-badge" class="status-badge online">
+        <span class="status-dot"></span>
+        <span id="connection-status-text">Online</span>
+      </div>
+      <button id="btn-manual-sync" class="btn-sync" title="Sync offline orders">
+        <span id="sync-btn-label">Sync</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Install App Banner (shown only on installable mobile browsers when not installed) -->
+  <div id="pwa-install-banner" class="pwa-install-banner" hidden>
+    <div class="pwa-install-text">
+      <strong id="pwa-install-title">Install Restaurant POS</strong>
+      <span id="pwa-install-subtitle">Add to your home screen for full-screen app mode</span>
+    </div>
+    <div class="pwa-install-actions">
+      <button type="button" id="btn-install-pwa" class="btn btn-primary btn-sm">Install</button>
+      <button type="button" id="btn-dismiss-install" class="pwa-install-close" aria-label="Dismiss install banner">×</button>
+    </div>
+  </div>
+
+  <!-- App Body Layout -->
+  <div class="app-container">
+    
+    <!-- Desktop Sidebar Navigation -->
+    <aside class="sidebar-nav">
+      <button class="nav-link active" data-tab="pos">New Order</button>
+      <button class="nav-link" data-tab="dashboard">Dashboard</button>
+      <button class="nav-link" data-tab="orders">Orders History</button>
+      <button class="nav-link" data-tab="menu">Menu Items</button>
+      <button class="nav-link" data-tab="reports">Reports</button>
+      <button class="nav-link" data-tab="excel">Excel Sync</button>
+      <button class="nav-link" data-tab="settings">Settings & Phone</button>
+    </aside>
+
+    <!-- Main Dynamic Content Panes -->
+    <main class="main-content">
+      
+      <!-- TAB 1: POS / NEW ORDER -->
+      <section id="tab-pos" class="tab-pane active">
+        <div class="pos-layout">
+          
+          <!-- Menu Column -->
+          <div class="pos-menu-column">
+            <!-- Tables & Parcel Selection -->
+            <div class="order-slots-panel">
+              <div class="slots-group">
+                <div class="slots-group-label">Tables</div>
+                <div id="pos-tables-grid" class="tables-grid"></div>
+              </div>
+              <div class="slots-group">
+                <div class="slots-group-label">Parcel</div>
+                <div id="pos-parcels-grid" class="parcels-grid"></div>
+              </div>
+            </div>
+
+            <div class="menu-search-bar">
+              <input type="text" id="pos-search-input" class="search-input" placeholder="Search dishes (e.g. Biryani, Paneer, Dosa)...">
+            </div>
+
+            <!-- Categories Horizontal Filter Chips -->
+            <div id="pos-categories-bar" class="category-filter-wrap">
+              <button class="cat-chip active" data-cat-id="all">ALL ITEMS</button>
+              <!-- Populated dynamically via JS -->
+            </div>
+
+            <!-- Dishes Grid -->
+            <div id="pos-dishes-grid" class="dishes-grid">
+              <!-- Populated dynamically via JS -->
+            </div>
+          </div>
+
+          <!-- Current Order Cart Column (Desktop & Drawer) -->
+          <div id="pos-cart-panel" class="pos-cart-column">
+            <div class="cart-header">
+              <h3>Current Order <span id="active-slot-badge" class="active-slot-badge">Table 1</span></h3>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <button id="btn-clear-cart" class="btn-clear-cart">Clear All</button>
+                <button id="btn-close-mobile-cart" class="btn-close-modal" style="display:none; font-size:1.8rem; line-height:1;" title="Close Cart">×</button>
+              </div>
+            </div>
+
+            <div id="cart-items-container" class="cart-items-list">
+              <div class="cart-empty-state">
+                <p>🛒 No items in cart</p>
+                <p style="font-size:0.8rem; margin-top:4px;">Tap <b>+</b> on any dish to add to this order</p>
+              </div>
+            </div>
+
+            <div class="cart-summary-box">
+              <div class="summary-row">
+                <span>Total Items:</span>
+                <span id="cart-item-count">0</span>
+              </div>
+              <div class="summary-row">
+                <span>Est. Food Cost:</span>
+                <span id="cart-est-cost">₹0.00</span>
+              </div>
+              <div class="summary-row profit-row">
+                <span>Est. Gross Profit:</span>
+                <span id="cart-est-profit">₹0.00</span>
+              </div>
+              <div class="summary-row total-row">
+                <span>Total Bill:</span>
+                <span id="cart-total-bill">₹0.00</span>
+              </div>
+
+              <div class="cart-action-row">
+                <button type="button" id="btn-generate-bill" class="btn-generate-bill" disabled>
+                  <span>🧾 Generate Bill</span>
+                </button>
+                <button type="button" id="btn-quick-print-cart" class="btn-generate-bill" style="width:auto; flex-shrink:0; padding:10px 14px;" disabled title="Automatically Print Bill">
+                  <span>🖨️ Print</span>
+                </button>
+              </div>
+
+              <button id="btn-open-checkout" class="btn-proceed-order" disabled>
+                <span>Pay & Save Order</span>
+                <span id="btn-checkout-amount">₹0.00 →</span>
+              </button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Floating Order Bar (Always visible on all screens when dishes are in cart) -->
+        <div id="mobile-order-bar" class="mobile-cart-float-bar">
+          <div id="m-cart-info-click" style="cursor:pointer; display:flex; align-items:center; gap:12px;" title="View items">
+            <div>
+              <div class="m-count" style="font-size:0.85rem; color:#cbd5e1;"><span id="m-cart-slot-label">Table 1</span> • <span id="m-cart-count">0</span> Items Selected</div>
+              <div class="m-total" id="m-cart-total" style="font-size:1.35rem; font-weight:700; color:#ffffff;">₹0.00</div>
+            </div>
+          </div>
+          <button id="m-btn-pay-now" class="btn btn-success btn-large" style="font-weight:700; font-size:1.05rem; padding:11px 22px;">
+            <span>Pay & Save Order →</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- TAB 2: DASHBOARD -->
+      <section id="tab-dashboard" class="tab-pane">
+        <h2 style="margin-bottom: 16px; font-weight:800;">Today's Overview</h2>
+
+        <div class="dashboard-grid">
+          <div class="stat-card">
+            <div class="stat-header">
+              <span>Today's Total Sales</span>
+              <span>💰</span>
+            </div>
+            <div class="stat-value blue" id="dash-today-sale">₹0.00</div>
+            <div class="stat-sub" id="dash-sale-date">Today</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-header">
+              <span>Estimated Food Cost</span>
+              <span>🍲</span>
+            </div>
+            <div class="stat-value amber" id="dash-today-cost">₹0.00</div>
+            <div class="stat-sub"><span id="dash-cost-pct">0</span>% of total sales</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-header">
+              <span>Estimated Gross Profit</span>
+              <span>📈</span>
+            </div>
+            <div class="stat-value green" id="dash-today-profit">₹0.00</div>
+            <div class="stat-sub">Sales minus food cost*</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-header">
+              <span>Completed Orders</span>
+              <span>🧾</span>
+            </div>
+            <div class="stat-value" id="dash-today-orders">0</div>
+            <div class="stat-sub">Total customer orders</div>
+          </div>
+        </div>
+
+        <!-- Payment Breakdown & Quick Actions -->
+        <div class="dashboard-sections">
+          <div class="dash-box">
+            <h3>Payment Method Breakdown</h3>
+            <div class="payment-bars">
+              <div class="pay-bar-item">
+                <div class="pay-bar-header">
+                  <span>Cash: <b id="dash-cash-amt">₹0.00</b></span>
+                  <span id="dash-cash-pct">0%</span>
+                </div>
+                <div class="progress-track"><div id="bar-cash" class="progress-fill cash" style="width:0%"></div></div>
+              </div>
+
+              <div class="pay-bar-item">
+                <div class="pay-bar-header">
+                  <span>UPI / Online: <b id="dash-upi-amt">₹0.00</b></span>
+                  <span id="dash-upi-pct">0%</span>
+                </div>
+                <div class="progress-track"><div id="bar-upi" class="progress-fill upi" style="width:0%"></div></div>
+              </div>
+
+              <div class="pay-bar-item">
+                <div class="pay-bar-header">
+                  <span>Credit (Khata): <b id="dash-credit-amt">₹0.00</b></span>
+                  <span id="dash-credit-pct">0%</span>
+                </div>
+                <div class="progress-track"><div id="bar-credit" class="progress-fill credit" style="width:0%"></div></div>
+              </div>
+
+              <div class="pay-bar-item">
+                <div class="pay-bar-header">
+                  <span>Other: <b id="dash-other-amt">₹0.00</b></span>
+                  <span id="dash-other-pct">0%</span>
+                </div>
+                <div class="progress-track"><div id="bar-other" class="progress-fill other" style="width:0%"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dash-box">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+              <h3 style="margin-bottom:0; border-bottom:none;">Recent Orders Today</h3>
+              <button class="btn btn-secondary btn-sm" onclick="switchTab('orders')">View All →</button>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Order #</th>
+                    <th>Time</th>
+                    <th>Amount</th>
+                    <th>Method</th>
+                  </tr>
+                </thead>
+                <tbody id="dash-recent-orders-body">
+                  <tr><td colspan="4" style="text-align:center;">No orders placed today yet</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <!-- Mobile Recent Orders Card List -->
+            <div id="dash-recent-orders-mobile" class="mobile-recent-orders-list"></div>
+          </div>
+        </div>
+
+        <p style="font-size:0.75rem; color:var(--text-muted); margin-top:20px;">
+          * Note: Estimated gross profit reflects Sales minus Estimated Food Cost. Overheads like rent, utilities, staff salaries, and asset expenditures are calculated in the monthly accounts sheet.
+        </p>
+      </section>
+
+      <!-- TAB 3: ORDERS HISTORY -->
+      <section id="tab-orders" class="tab-pane">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+          <h2 style="font-weight:800;">Order Records</h2>
+          <div style="display:flex; gap:10px; align-items:center;">
+            <input type="date" id="order-filter-date" class="form-input">
+            <button id="btn-load-orders" class="btn btn-primary">Filter</button>
+            <button id="btn-today-orders" class="btn btn-secondary">Today</button>
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Order No</th>
+                <th>Date & Time</th>
+                <th>Items Ordered</th>
+                <th>Total Sale</th>
+                <th>Food Cost</th>
+                <th>Gross Profit</th>
+                <th>Payment</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="orders-table-body">
+              <tr><td colspan="9" style="text-align:center;">Loading orders...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <!-- Mobile Order Cards View -->
+        <div id="orders-mobile-cards" class="mobile-order-cards-list"></div>
+      </section>
+
+      <!-- TAB 4: MENU MANAGEMENT -->
+      <section id="tab-menu" class="tab-pane">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+          <div>
+            <h2 style="font-weight:800;">Menu Management</h2>
+            <p style="font-size:0.85rem; color:var(--text-muted);">Loaded directly from Indian Restaurant Menu</p>
+          </div>
+          <button id="btn-open-add-dish" class="btn btn-success btn-large">
+            <span>➕</span> Add New Dish
+          </button>
+        </div>
+
+        <div style="margin-bottom:14px; display:flex; gap:10px;">
+          <input type="text" id="menu-search-input" class="search-input" placeholder="🔍 Search menu to edit price or cost...">
+        </div>
+
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Dish Name</th>
+                <th>Category</th>
+                <th>Cost Price (₹)</th>
+                <th>Selling Price (₹)</th>
+                <th>Food Cost %</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="menu-management-body">
+              <tr><td colspan="7" style="text-align:center;">Loading menu items...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <!-- Mobile Menu Cards View -->
+        <div id="menu-mobile-cards" class="mobile-menu-cards-list"></div>
+      </section>
+
+      <!-- TAB 5: REPORTS -->
+      <section id="tab-reports" class="tab-pane">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+          <div>
+            <h2 style="font-weight:800;">Sales & Profit Reports</h2>
+            <p style="font-size:0.85rem; color:var(--text-muted);">Historical sales analysis and cost percentages</p>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <label style="font-size:0.85rem; font-weight:700;">From:</label>
+            <input type="date" id="report-from-date" class="form-input">
+            <label style="font-size:0.85rem; font-weight:700;">To:</label>
+            <input type="date" id="report-to-date" class="form-input">
+            <button id="btn-generate-report" class="btn btn-primary">Generate</button>
+          </div>
+        </div>
+
+        <!-- Range Metrics -->
+        <div class="dashboard-grid">
+          <div class="stat-card">
+            <div class="stat-header"><span>Period Total Sales</span><span>💰</span></div>
+            <div class="stat-value blue" id="rep-total-sale">₹0.00</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-header"><span>Period Food Cost</span><span>🍲</span></div>
+            <div class="stat-value amber" id="rep-total-cost">₹0.00</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-header"><span>Est. Gross Profit</span><span>📈</span></div>
+            <div class="stat-value green" id="rep-total-profit">₹0.00</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-header"><span>Total Orders</span><span>📦</span></div>
+            <div class="stat-value" id="rep-total-orders">0</div>
+          </div>
+        </div>
+
+        <!-- Daily Breakdown Table -->
+        <div class="dash-box" style="margin-bottom:20px;">
+          <h3>Daily Sales & Cost Breakdown</h3>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Orders</th>
+                  <th>Sale (₹)</th>
+                  <th>Cost (₹)</th>
+                  <th>Gross Profit (₹)</th>
+                  <th>Cost %</th>
+                  <th>Cash</th>
+                  <th>UPI</th>
+                  <th>Credit</th>
+                </tr>
+              </thead>
+              <tbody id="report-daily-body">
+                <tr><td colspan="9" style="text-align:center;">Select date range to view reports</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <!-- Mobile Daily Reports Cards View -->
+          <div id="report-daily-mobile-cards" class="mobile-report-cards-list"></div>
+        </div>
+
+        <!-- Top Selling Items & Category Breakdowns -->
+        <div class="dashboard-sections">
+          <div class="dash-box">
+            <h3>Top Selling Dishes</h3>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Dish</th>
+                    <th>Qty Sold</th>
+                    <th>Revenue</th>
+                  </tr>
+                </thead>
+                <tbody id="report-top-items-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="dash-box">
+            <h3>Category Breakdown</h3>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Category</th>
+                    <th>Qty Sold</th>
+                    <th>Total Revenue</th>
+                  </tr>
+                </thead>
+                <tbody id="report-cat-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: EXCEL SYNC & EXPORTS -->
+      <section id="tab-excel" class="tab-pane">
+        <h2 style="font-weight:800; margin-bottom:6px;">Excel Integration</h2>
+        <p style="font-size:0.9rem; color:var(--text-muted); margin-bottom:20px;">
+          Synchronize sales into your existing restaurant account workbook without overwriting any formulas, staff salary, or expense data.
+        </p>
+
+        <div class="excel-cards-grid">
+          
+          <!-- Master Sync Card -->
+          <div class="dash-box" style="border-left: 5px solid var(--primary);">
+            <div style="font-size:2rem; margin-bottom:8px;">📑</div>
+            <h3 style="margin-bottom:8px;">Sync to Master Workbook</h3>
+            <p style="font-size:0.88rem; color:var(--text-muted); margin-bottom:16px;">
+              Automatically writes daily sales into <b>SALE PRICE</b> and food costs into <b>COST PRICE</b> in <code>INDIAN RESTAURANT.xlsx</code>. Existing monthly sheets (OCTOBER, NOVEMBER, DECEMBER), salary sections, and formulas are 100% preserved.
+            </p>
+            <button id="btn-sync-excel" class="btn btn-primary btn-large" style="width:100%;">
+              <span>⚡</span> Sync Data to INDIAN RESTAURANT.xlsx
+            </button>
+            <div id="excel-sync-result" style="margin-top:12px; font-size:0.85rem; font-weight:600;"></div>
+          </div>
+
+          <!-- Download Accounts Workbook Card -->
+          <div class="dash-box" style="border-left: 5px solid var(--success);">
+            <div style="font-size:2rem; margin-bottom:8px;">📥</div>
+            <h3 style="margin-bottom:8px;">Download Master Accounts File</h3>
+            <p style="font-size:0.88rem; color:var(--text-muted); margin-bottom:16px;">
+              Download the complete <code>INDIAN RESTAURANT.xlsx</code> file containing all monthly cost reports, salary matrices, and the appended <b>ORDER_DETAILS</b> tab.
+            </p>
+            <a href="/api/excel/download-accounts" class="btn btn-success btn-large" style="width:100%; text-decoration:none;">
+              <span>⬇️</span> Download INDIAN RESTAURANT.xlsx
+            </a>
+          </div>
+
+          <!-- Standalone Reports Export -->
+          <div class="dash-box" style="border-left: 5px solid var(--warning);">
+            <div style="font-size:2rem; margin-bottom:8px;">📊</div>
+            <h3 style="margin-bottom:8px;">Download Detailed Sales Export</h3>
+            <p style="font-size:0.88rem; color:var(--text-muted); margin-bottom:16px;">
+              Generates a dedicated Excel report containing Daily Breakdown, Item-wise Rankings, and full itemized order logs.
+            </p>
+            <a href="/api/excel/export-report" class="btn btn-secondary btn-large" style="width:100%; text-decoration:none;">
+              <span>📊</span> Export Sales Report (.xlsx)
+            </a>
+          </div>
+
+        </div>
+
+        <!-- Optional Expense Recording Module -->
+        <div class="dash-box" style="margin-top:24px;">
+          <h3 style="margin-bottom:10px;">Optional Expense Entry (Groceries, Gas, Advances)</h3>
+          <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:14px;">
+            Expenses entered here will safely map into the corresponding columns (GROCERY, GAS, STAFF ADVANCE, ASSET EXP) in your Excel sheets.
+          </p>
+
+          <form id="form-add-expense" class="expense-form-grid">
+            <div class="form-group">
+              <label>Date</label>
+              <input type="date" id="exp-date" class="form-input" required>
+            </div>
+            <div class="form-group">
+              <label>Category</label>
+              <select id="exp-category" class="form-select" required>
+                <option value="GROCERY">GROCERY</option>
+                <option value="GAS">GAS</option>
+                <option value="STAFF ADVANCE">STAFF ADVANCE</option>
+                <option value="ASSET EXP">ASSET EXP</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Amount (₹)</label>
+              <input type="number" id="exp-amount" class="form-input" step="0.01" min="1" placeholder="Amount" required>
+            </div>
+            <div class="form-group">
+              <label>Staff (If advance)</label>
+              <input type="text" id="exp-staff" class="form-input" placeholder="Staff Name">
+            </div>
+            <button type="submit" class="btn btn-primary btn-save-expense">Save Expense</button>
+          </form>
+
+          <div style="margin-top:16px;" class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Category</th>
+                  <th>Amount</th>
+                  <th>Staff / Note</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="expenses-table-body">
+                <tr><td colspan="5" style="text-align:center;">No recent expenses recorded</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 7: SETTINGS & ANDROID SETUP -->
+      <section id="tab-settings" class="tab-pane">
+        <h2 style="font-weight:800; margin-bottom:16px;">Settings & Device Setup</h2>
+
+        <!-- Wi-Fi & Tailscale Connect Box -->
+        <div class="wifi-connect-box">
+          <div>
+            <h3>Connect Android Phones (Wi-Fi or Tailscale)</h3>
+            <p style="font-size:0.9rem; color:var(--text-muted); margin-top:4px;">
+              Keep this computer switched on with <code>start_app.bat</code> running.
+            </p>
+            <div style="margin-top:10px;">
+              <div style="font-size:0.8rem; font-weight:700; color:var(--text-muted);">LOCAL WI-FI URL (Same Wi-Fi):</div>
+              <div class="wifi-ip-highlight" id="settings-access-url">http://localhost:5000</div>
+            </div>
+            <div style="margin-top:8px;">
+              <div style="font-size:0.8rem; font-weight:700; color:var(--text-muted);">TAILSCALE REMOTE URL (Mobile Data / Another City):</div>
+              <div class="wifi-ip-highlight" id="settings-tailscale-url" style="background:var(--warning-light); color:var(--warning);">Not detected (Install &amp; turn on Tailscale)</div>
+            </div>
+            <p style="font-size:0.82rem; color:var(--text-muted); margin-top:8px;">
+              <b>Tip:</b> In the Android APK, tap <b>Server IP</b> in the top bar and paste the Tailscale URL above.
+            </p>
+          </div>
+          <div class="qr-code-box">
+            <div id="wifi-qr-container">
+              <!-- Inline SVG QR Code rendered via JS -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Offline Explanation -->
+        <div class="dash-box" style="margin-bottom:20px;">
+          <h3>📶 How Offline Mode & Syncing Works</h3>
+          <ul style="padding-left:20px; font-size:0.9rem; color:var(--text-main); line-height:1.6; margin-top:8px;">
+            <li><b>Works without Internet:</b> The entire app runs on your local Wi-Fi router without needing internet data.</li>
+            <li><b>Laptop Sleep / Wi-Fi Disconnected:</b> If the main laptop goes to sleep or connection drops, orders entered on the phone are <b>safely saved in the phone's memory (IndexedDB)</b>.</li>
+            <li><b>Zero Lost Orders:</b> As soon as the phone reconnects to the laptop, offline orders automatically upload to the main database.</li>
+            <li><b>No Duplicates:</b> Each order has a unique digital ID preventing duplicate entries.</li>
+          </ul>
+        </div>
+
+        <!-- Database Safety & Backup/Restore -->
+        <div class="dash-box">
+          <h3>💾 Database Safety & Backups</h3>
+          <p style="font-size:0.9rem; color:var(--text-muted); margin-bottom:16px;">
+            Your database file is stored safely at: <code id="settings-db-path">restaurant.db</code>. Backups are created automatically in the <code>backups/</code> folder.
+          </p>
+
+          <div class="settings-actions-row">
+            <a href="/api/backup/download" class="btn btn-primary btn-large" style="text-decoration:none;">
+              <span>💾</span> Download Database Backup (.db)
+            </a>
+
+            <button id="btn-trigger-restore" class="btn btn-secondary btn-large">
+              <span>♻️</span> Restore Database from Backup File
+            </button>
+            <input type="file" id="restore-file-input" accept=".db" style="display:none;">
+          </div>
+          <p style="font-size:0.8rem; color:var(--text-muted);">
+            ⚠️ Restoring a backup will verify file structure and back up the current database before replacing it.
+          </p>
+        </div>
+      </section>
+
+    </main>
+
+  </div>
+
+  <!-- Mobile Bottom Navigation Bar -->
+  <nav class="bottom-nav">
+    <div class="bottom-nav-inner">
+      <button class="bottom-nav-item active" data-tab="pos">
+        <span class="nav-icon">🛒</span>
+        <span>Order</span>
+      </button>
+      <button class="bottom-nav-item" data-tab="dashboard">
+        <span class="nav-icon">📊</span>
+        <span>Dash</span>
+      </button>
+      <button class="bottom-nav-item" data-tab="orders">
+        <span class="nav-icon">📋</span>
+        <span>Orders</span>
+      </button>
+      <button class="bottom-nav-item" data-tab="menu">
+        <span class="nav-icon">🍽️</span>
+        <span>Menu</span>
+      </button>
+      <button class="bottom-nav-item" data-tab="reports">
+        <span class="nav-icon">📈</span>
+        <span>Reports</span>
+      </button>
+      <button class="bottom-nav-item" data-tab="excel">
+        <span class="nav-icon">📑</span>
+        <span>Excel</span>
+      </button>
+      <button class="bottom-nav-item" data-tab="settings">
+        <span class="nav-icon">⚙️</span>
+        <span>Setup</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- Modal 1: Payment Selection & Checkout -->
+  <div id="modal-checkout" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="checkout-modal-title">Review & Save Order</h3>
+        <button class="btn-close-modal" onclick="closeModal('modal-checkout')">×</button>
+      </div>
+      <div class="modal-body">
+        
+        <!-- Cart Items Review Summary -->
+        <div>
+          <label style="font-weight:700; font-size:0.85rem; color:var(--text-muted); margin-bottom:6px; display:block;">Selected Dishes:</label>
+          <div id="checkout-cart-summary-items" style="max-height:150px; overflow-y:auto; border:1px solid var(--border-color); border-radius:8px; padding:8px 12px; background:var(--bg-soft);">
+            <!-- Populated via openCheckoutModal() -->
+          </div>
+        </div>
+
+        <div style="background:var(--primary-light); border:1px solid var(--border-strong); padding:12px; border-radius:8px; display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <div style="font-size:0.8rem; color:var(--text-muted);">Total Bill Amount:</div>
+            <div style="font-size:2rem; font-weight:800; color:var(--primary);" id="modal-pay-amount">₹0.00</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:0.75rem; color:var(--text-muted);">Est. Food Cost: <b id="modal-pay-cost">₹0.00</b></div>
+            <div style="font-size:0.82rem; color:var(--success); font-weight:700;">Est. Profit: <b id="modal-pay-profit">₹0.00</b></div>
+          </div>
+        </div>
+
+        <div>
+          <label style="font-weight:700; font-size:0.9rem; margin-bottom:8px; display:block;">Select Payment Method:</label>
+          <div class="payment-grid">
+            <button type="button" class="pay-btn-opt selected" data-method="Cash">
+              <span class="pay-icon">💵</span>
+              <span>Cash</span>
+            </button>
+            <button type="button" class="pay-btn-opt" data-method="UPI">
+              <span class="pay-icon">📱</span>
+              <span>UPI / QR</span>
+            </button>
+            <button type="button" class="pay-btn-opt" data-method="Credit">
+              <span class="pay-icon">📝</span>
+              <span>Credit (Khata)</span>
+            </button>
+            <button type="button" class="pay-btn-opt" data-method="Other">
+              <span class="pay-icon">💳</span>
+              <span>Other</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Optional Table No / Parcel Note:</label>
+          <input type="text" id="order-note-input" class="form-input" placeholder="e.g. Table 4, Parcel, Spicy">
+        </div>
+
+      </div>
+      <div class="modal-footer" style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-secondary" style="flex:1;" onclick="closeModal('modal-checkout')">Cancel</button>
+        <button id="btn-confirm-save-print" class="btn btn-gold" style="flex:1.4; font-size:1rem;">
+          <span>🖨️</span> Save & Print Bill
+        </button>
+        <button id="btn-confirm-order-submit" class="btn btn-success btn-large" style="flex:1.8; font-size:1.05rem;">
+          <span>✓</span> Confirm & Save
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Order Success Confirmation -->
+  <div id="modal-order-success" class="modal-backdrop">
+    <div class="modal-card" style="text-align:center; max-width:440px;">
+      <div class="modal-body" style="padding:28px 20px;">
+        <div style="font-size:3.5rem; margin-bottom:10px;">✅</div>
+        <h2 style="font-weight:800; color:var(--success); margin-bottom:6px;">Order Saved Successfully!</h2>
+        <div id="success-order-number" style="font-size:1.4rem; font-weight:800; color:var(--primary); margin-bottom:14px;">#ORD-20261124-0001</div>
+        <div style="background:var(--bg-soft); border:1px solid var(--border-color); border-radius:8px; padding:12px; margin-bottom:20px; text-align:left; font-size:0.95rem;">
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <span style="color:var(--text-muted);">Amount:</span>
+            <b style="font-size:1.15rem; color:var(--text-main);" id="success-order-amount">₹0.00</b>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <span style="color:var(--text-muted);">Payment Method:</span>
+            <b id="success-order-payment">Cash</b>
+          </div>
+          <div style="display:flex; justify-content:space-between;">
+            <span style="color:var(--text-muted);">Storage:</span>
+            <b id="success-order-storage" style="color:var(--success);">Saved to Database</b>
+          </div>
+        </div>
+        <div style="display:flex; gap:10px;">
+          <button id="btn-success-print" class="btn btn-gold btn-large" style="flex:1;">🖨️ Print Bill</button>
+          <button class="btn btn-success btn-large" style="flex:1;" onclick="closeModal('modal-order-success')">Next Order →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: View Generated Bill / Order Receipt -->
+  <div id="modal-order-details" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="receipt-order-no">Bill / Cash Memo</h3>
+        <button class="btn-close-modal" onclick="closeModal('modal-order-details')">×</button>
+      </div>
+      <div class="modal-body" id="receipt-modal-body">
+        <!-- Rendered dynamically -->
+      </div>
+      <div class="modal-footer" style="flex-wrap:wrap;">
+        <button class="btn btn-secondary" onclick="closeModal('modal-order-details')">Close</button>
+        <button id="btn-bill-pay-now" class="btn btn-success" style="display:none;">✓ Pay & Save</button>
+        <button id="btn-modal-print-bill" class="btn btn-primary">🖨️ Print Bill</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Add / Edit Dish -->
+  <div id="modal-dish-edit" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="dish-modal-title">Add New Dish</h3>
+        <button class="btn-close-modal" onclick="closeModal('modal-dish-edit')">×</button>
+      </div>
+      <form id="form-dish-edit">
+        <div class="modal-body">
+          <input type="hidden" id="edit-dish-id" value="">
+          
+          <div class="form-group">
+            <label>Dish Name *</label>
+            <input type="text" id="edit-dish-name" class="form-input" placeholder="e.g. Kadai Paneer" required>
+          </div>
+
+          <div class="form-group">
+            <label>Category *</label>
+            <select id="edit-dish-category" class="form-select" required>
+              <!-- Populated dynamically -->
+            </select>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <div class="form-group">
+              <label>Selling Price (₹) *</label>
+              <input type="number" id="edit-dish-sale" class="form-input" step="1" min="0" placeholder="e.g. 200" required>
+            </div>
+            <div class="form-group">
+              <label>Cost Price (₹) *</label>
+              <input type="number" id="edit-dish-cost" class="form-input" step="0.01" min="0" placeholder="e.g. 60" required>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Availability Status</label>
+            <select id="edit-dish-active" class="form-select">
+              <option value="1">Active (Available for Orders)</option>
+              <option value="0">Inactive (Hidden)</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-dish-edit')">Cancel</button>
+          <button type="submit" class="btn btn-success">Save Dish</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Dedicated Printable Bill Container (Hidden on screen, printed cleanly via @media print) -->
+  <div id="printable-bill-area" aria-hidden="true"></div>
+
+  <!-- Toast Container -->
+  <div id="toast-container"></div>
+
+  <!-- Scripts -->
+  <script src="/static/js/db.js?v=2.5"></script>
+  <script src="/static/js/app.js?v=2.5"></script>
+</body>
+</html>
