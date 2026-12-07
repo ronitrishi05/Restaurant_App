@@ -1,0 +1,13 @@
+android_app/
+IndianRestaurantPOS.apk
+static_backup/
+backups/
+exports/
+restaurant.db
+restaurant.db-journal
+__pycache__/
+.pytest_cache/
+*.pyc
+test_backend.py
+test_integration.py
+*.bat

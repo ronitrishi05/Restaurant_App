@@ -14,6 +14,7 @@ import sys
 import sqlite3
 import socket
 import shutil
+import threading
 import uuid
 from datetime import datetime, date
 from flask import Flask, request, jsonify, render_template, send_from_directory, send_file, abort
@@ -22,12 +23,37 @@ import database
 from database import get_db, DB_PATH
 import excel_manager
 
-app = Flask(__name__, static_folder="static", template_folder="static")
-app.config["SECRET_KEY"] = "restaurant-puri-offline-secret-key-2026"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+
+app = Flask(__name__, static_folder=STATIC_DIR, template_folder=STATIC_DIR)
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "restaurant-puri-offline-secret-key-2026")
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50MB max upload
 
-BACKUP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backups")
+BACKUP_DIR = os.path.join(database.RUNTIME_DIR, "backups")
 os.makedirs(BACKUP_DIR, exist_ok=True)
+
+_INIT_LOCK = threading.Lock()
+_INITIALIZED = False
+
+
+def ensure_initialized():
+    """Ensures DB tables exist and menu is seeded (safe for Vercel serverless cold starts)."""
+    global _INITIALIZED
+    if _INITIALIZED:
+        return
+    with _INIT_LOCK:
+        if _INITIALIZED:
+            return
+        database.init_db()
+        database.seed_menu_from_excel()
+        _INITIALIZED = True
+
+
+@app.before_request
+def _init_before_request():
+    if request.path.startswith("/api/") or request.path == "/":
+        ensure_initialized()
 
 def get_local_ip():
     """Detects the computer's local Wi-Fi / LAN IP address."""
@@ -68,7 +94,9 @@ def get_tailscale_ip():
     return None
 
 def perform_auto_backup():
-    """Creates a timestamped backup of restaurant.db."""
+    """Creates a timestamped backup of restaurant.db (local SQLite mode only)."""
+    if database.USE_POSTGRES or database.IS_VERCEL:
+        return
     if os.path.exists(DB_PATH):
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_file = os.path.join(BACKUP_DIR, f"restaurant_auto_backup_{stamp}.db")
@@ -97,15 +125,15 @@ def perform_auto_backup():
 
 @app.route("/")
 def index():
-    return send_from_directory("static", "index.html")
+    return send_from_directory(STATIC_DIR, "index.html")
 
 @app.route("/manifest.json")
 def manifest():
-    return send_from_directory("static", "manifest.json", mimetype="application/manifest+json")
+    return send_from_directory(STATIC_DIR, "manifest.json", mimetype="application/manifest+json")
 
 @app.route("/sw.js")
 def service_worker():
-    return send_from_directory("static", "sw.js", mimetype="application/javascript")
+    return send_from_directory(STATIC_DIR, "sw.js", mimetype="application/javascript")
 
 # ==================== SYSTEM & HEALTH APIS ====================
 
@@ -123,7 +151,7 @@ def system_info():
     local_ip = get_local_ip()
     ts_ip = get_tailscale_ip()
     db_size_kb = 0
-    if os.path.exists(DB_PATH):
+    if not database.USE_POSTGRES and os.path.exists(DB_PATH):
         db_size_kb = round(os.path.getsize(DB_PATH) / 1024, 2)
 
     conn = get_db()
@@ -143,6 +171,8 @@ def system_info():
         "total_orders": total_orders,
         "active_menu_items": active_items,
         "database_size_kb": db_size_kb,
+        "database_backend": "postgresql" if database.USE_POSTGRES else "sqlite",
+        "deployment_mode": "vercel" if database.IS_VERCEL else "local",
         "backup_directory": BACKUP_DIR,
         "server_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     })
@@ -698,6 +728,10 @@ def delete_expense(exp_id):
 @app.route("/api/backup/download", methods=["GET"])
 def download_database_backup():
     """Generates an instant safe SQLite backup and streams it for download."""
+    if database.USE_POSTGRES:
+        return jsonify({"success": False, "error": "SQLite .db backup is only available in local SQLite mode. Cloud data is managed in PostgreSQL."}), 400
+
+    os.makedirs(BACKUP_DIR, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_filename = f"restaurant_backup_{stamp}.db"
     backup_filepath = os.path.join(BACKUP_DIR, backup_filename)
@@ -714,6 +748,10 @@ def download_database_backup():
 @app.route("/api/backup/restore", methods=["POST"])
 def restore_database():
     """Restores database from an uploaded .db file with pre-backup verification."""
+    if database.USE_POSTGRES:
+        return jsonify({"success": False, "error": "SQLite .db restore is not supported when using PostgreSQL."}), 400
+
+    os.makedirs(BACKUP_DIR, exist_ok=True)
     if "backup_file" not in request.files:
         return jsonify({"success": False, "error": "No backup file uploaded"}), 400
 

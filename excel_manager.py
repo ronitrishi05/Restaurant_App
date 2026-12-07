@@ -9,10 +9,12 @@ import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from datetime import datetime
-from database import get_db
+from database import get_db, BASE_DIR, RUNTIME_DIR, IS_VERCEL
 
-ACCOUNTS_EXCEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "INDIAN RESTAURANT.xlsx")
-BACKUP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backups")
+TEMPLATE_ACCOUNTS_EXCEL_PATH = os.path.join(BASE_DIR, "INDIAN RESTAURANT.xlsx")
+ACCOUNTS_EXCEL_PATH = os.path.join(RUNTIME_DIR, "INDIAN RESTAURANT.xlsx")
+BACKUP_DIR = os.path.join(RUNTIME_DIR, "backups")
+EXPORT_DIR = os.path.join(RUNTIME_DIR, "exports")
 
 def ensure_backup_dir():
     os.makedirs(BACKUP_DIR, exist_ok=True)
@@ -104,8 +106,12 @@ def sync_orders_to_excel(excel_path=ACCOUNTS_EXCEL_PATH):
     INDIAN RESTAURANT.xlsx workbook, and appends/updates the ORDER_DETAILS sheet.
     """
     if not os.path.exists(excel_path):
-        from setup_initial_excel import create_accounts_workbook
-        create_accounts_workbook()
+        if IS_VERCEL and excel_path == ACCOUNTS_EXCEL_PATH and os.path.exists(TEMPLATE_ACCOUNTS_EXCEL_PATH):
+            os.makedirs(os.path.dirname(excel_path), exist_ok=True)
+            shutil.copy2(TEMPLATE_ACCOUNTS_EXCEL_PATH, excel_path)
+        else:
+            from setup_initial_excel import create_accounts_workbook
+            create_accounts_workbook()
 
     # Safety backup before any write operation
     backup_file(excel_path)
@@ -436,11 +442,10 @@ def generate_downloadable_export(date_from=None, date_to=None):
 
     conn.close()
 
-    export_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "exports")
-    os.makedirs(export_dir, exist_ok=True)
+    os.makedirs(EXPORT_DIR, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     export_filename = f"RESTAURANT_SALES_REPORT_{stamp}.xlsx"
-    export_filepath = os.path.join(export_dir, export_filename)
+    export_filepath = os.path.join(EXPORT_DIR, export_filename)
     wb.save(export_filepath)
     return export_filepath, export_filename
 

@@ -1,24 +1,200 @@
 """
 database.py
-SQLite database management, schema initialization, and menu seeder.
+Database management, schema initialization, and menu seeder.
+Supports local SQLite (default) and PostgreSQL via DATABASE_URL / POSTGRES_URL
+for persistent cloud deployments (e.g. Vercel).
 """
 import sqlite3
 import os
+import re
 import openpyxl
-from datetime import datetime
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "restaurant.db")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+RUNTIME_DIR = os.path.join("/tmp", "restaurant_pos") if IS_VERCEL else BASE_DIR
+if IS_VERCEL:
+    os.makedirs(RUNTIME_DIR, exist_ok=True)
+
+DB_PATH = os.path.join(RUNTIME_DIR, "restaurant.db")
+DATABASE_URL = os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or ""
+USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+
+
+def _translate_qmark_to_pyformat(sql):
+    """Replaces SQLite '?' placeholders with '%s' outside single-quoted string literals."""
+    out = []
+    in_single = False
+    i = 0
+    while i < len(sql):
+        ch = sql[i]
+        if ch == "'":
+            out.append(ch)
+            if in_single and i + 1 < len(sql) and sql[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            in_single = not in_single
+        elif ch == "?" and not in_single:
+            out.append("%s")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+class PgCursorWrapper:
+    """Wraps a psycopg2 DictCursor to match sqlite3 cursor semantics."""
+
+    def __init__(self, raw_cursor):
+        self._cur = raw_cursor
+        self.lastrowid = None
+
+    def execute(self, sql, params=None):
+        pg_sql = _translate_qmark_to_pyformat(sql).strip()
+        is_insert = bool(re.match(r"^\s*INSERT\s+INTO\s+", pg_sql, re.IGNORECASE))
+        has_returning = bool(re.search(r"\bRETURNING\b", pg_sql, re.IGNORECASE))
+        has_on_conflict = bool(re.search(r"\bON\s+CONFLICT\b", pg_sql, re.IGNORECASE))
+
+        if is_insert and not has_returning and not has_on_conflict:
+            pg_sql = pg_sql.rstrip(";") + " RETURNING id"
+            self._cur.execute(pg_sql, tuple(params) if params is not None else None)
+            row = self._cur.fetchone()
+            self.lastrowid = row[0] if row else None
+        else:
+            self._cur.execute(pg_sql, tuple(params) if params is not None else None)
+            self.lastrowid = None
+        return self
+
+    def fetchone(self):
+        return self._cur.fetchone()
+
+    def fetchall(self):
+        return self._cur.fetchall()
+
+    def close(self):
+        self._cur.close()
+
+
+class PgConnectionWrapper:
+    """Wraps a psycopg2 connection so 'with conn:' and cursor() behave like sqlite3."""
+
+    def __init__(self, raw_conn):
+        self._conn = raw_conn
+
+    def cursor(self):
+        import psycopg2.extras
+        return PgCursorWrapper(self._conn.cursor(cursor_factory=psycopg2.extras.DictCursor))
+
+    def execute(self, sql, params=None):
+        cur = self.cursor()
+        return cur.execute(sql, params)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if exc_type:
+            self._conn.rollback()
+        else:
+            self._conn.commit()
+        return False
+
 
 def get_db():
+    if USE_POSTGRES:
+        import psycopg2
+        conn_url = DATABASE_URL
+        if conn_url.startswith("postgres://"):
+            conn_url = "postgresql://" + conn_url[len("postgres://"):]
+        raw_conn = psycopg2.connect(conn_url)
+        return PgConnectionWrapper(raw_conn)
+
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
+
 def init_db():
     """Initializes tables and indexes."""
     conn = get_db()
+    if USE_POSTGRES:
+        statements = [
+            """CREATE TABLE IF NOT EXISTS categories (
+                id SERIAL PRIMARY KEY,
+                name TEXT UNIQUE NOT NULL,
+                sort_order INTEGER DEFAULT 0,
+                is_active INTEGER DEFAULT 1
+            )""",
+            """CREATE TABLE IF NOT EXISTS menu_items (
+                id SERIAL PRIMARY KEY,
+                category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
+                name TEXT NOT NULL,
+                cost_price DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                selling_price DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                is_active INTEGER DEFAULT 1,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS orders (
+                id SERIAL PRIMARY KEY,
+                client_order_id TEXT UNIQUE NOT NULL,
+                order_number TEXT UNIQUE NOT NULL,
+                order_date TEXT NOT NULL,
+                order_time TEXT NOT NULL,
+                total_sale DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                total_cost DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                gross_profit DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                payment_method TEXT NOT NULL CHECK(payment_method IN ('Cash', 'UPI', 'Credit', 'Other')),
+                status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK(status IN ('COMPLETED', 'CANCELLED')),
+                cancel_reason TEXT DEFAULT NULL,
+                notes TEXT DEFAULT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                synced_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS order_items (
+                id SERIAL PRIMARY KEY,
+                order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+                menu_item_id INTEGER REFERENCES menu_items(id) ON DELETE SET NULL,
+                item_name TEXT NOT NULL,
+                category_name TEXT NOT NULL,
+                quantity INTEGER NOT NULL CHECK(quantity > 0),
+                unit_sale_price DOUBLE PRECISION NOT NULL,
+                unit_cost_price DOUBLE PRECISION NOT NULL,
+                line_sale_total DOUBLE PRECISION NOT NULL,
+                line_cost_total DOUBLE PRECISION NOT NULL
+            )""",
+            """CREATE TABLE IF NOT EXISTS expenses (
+                id SERIAL PRIMARY KEY,
+                date TEXT NOT NULL,
+                category TEXT NOT NULL CHECK(category IN ('GROCERY', 'STAFF ADVANCE', 'ASSET EXP', 'GAS', 'OTHER')),
+                amount DOUBLE PRECISION NOT NULL,
+                description TEXT DEFAULT NULL,
+                staff_name TEXT DEFAULT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )""",
+            "CREATE INDEX IF NOT EXISTS idx_orders_date ON orders(order_date)",
+            "CREATE INDEX IF NOT EXISTS idx_orders_client_id ON orders(client_order_id)",
+            "CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id)",
+            "CREATE INDEX IF NOT EXISTS idx_menu_items_category ON menu_items(category_id)"
+        ]
+        with conn:
+            cur = conn.cursor()
+            for stmt in statements:
+                cur.execute(stmt)
+        conn.close()
+        return
+
     with conn:
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS categories (
@@ -86,8 +262,16 @@ def init_db():
         """)
     conn.close()
 
-def seed_menu_from_excel(excel_path="INDIAN RESTAURANT MENU-2.xlsx"):
+
+def seed_menu_from_excel(excel_path=None):
     """Reads menu items from the Excel file and seeds categories and menu_items tables."""
+    if not excel_path:
+        excel_path = os.path.join(BASE_DIR, "INDIAN RESTAURANT MENU-2.xlsx")
+    elif not os.path.isabs(excel_path):
+        candidate = os.path.join(BASE_DIR, excel_path)
+        if os.path.exists(candidate):
+            excel_path = candidate
+
     if not os.path.exists(excel_path):
         print(f"Warning: Menu file {excel_path} not found for seeding.")
         return False
@@ -135,7 +319,7 @@ def seed_menu_from_excel(excel_path="INDIAN RESTAURANT MENU-2.xlsx"):
             if current_category_id is None:
                 # Default category if none specified yet
                 category_order += 10
-                cursor.execute("INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, ?)", ("GENERAL", category_order))
+                cursor.execute("INSERT INTO categories (name, sort_order) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", ("GENERAL", category_order))
                 cursor.execute("SELECT id FROM categories WHERE name = 'GENERAL'")
                 current_category_id = cursor.fetchone()[0]
 
