@@ -68,11 +68,14 @@ def test_frontend_and_static_routes(unauth_client):
     for path in (
         "/",
         "/login",
+        "/favicon.ico",
         "/manifest.json",
         "/sw.js",
         "/static/css/style.css",
         "/static/js/db.js",
         "/static/js/app.js",
+        "/static/icons/logo.png",
+        "/static/icons/favicon-32x32.png",
         "/static/icons/icon-192x192.png",
     ):
         res = unauth_client.get(path)

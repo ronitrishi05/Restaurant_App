@@ -179,6 +179,10 @@ def index():
 def login_page():
     return send_from_directory(PUBLIC_DIR, "login.html")
 
+@app.route("/favicon.ico")
+def favicon():
+    return send_from_directory(PUBLIC_DIR, "favicon.ico", mimetype="image/x-icon")
+
 @app.route("/manifest.json")
 def manifest():
     return send_from_directory(PUBLIC_DIR, "manifest.json", mimetype="application/manifest+json")

@@ -99,6 +99,16 @@ body {
   box-shadow: var(--shadow-sm);
 }
 
+.brand-logo-img {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  object-fit: cover;
+  display: block;
+  box-shadow: var(--shadow-sm);
+}
+
 .brand-text {
   min-width: 0;
 }
@@ -2504,9 +2514,9 @@ body.auth-pending .auth-gate-screen {
 }
 
 .login-brand-logo {
-  width: 44px;
-  height: 44px;
-  font-size: 16px;
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
 }
 
 .login-brand h1 {

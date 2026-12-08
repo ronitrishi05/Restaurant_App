@@ -1,16 +1,19 @@
 // static/sw.js - Service Worker for Offline Restaurant POS
-const CACHE_NAME = 'restaurant-pos-v2.6';
+const CACHE_NAME = 'restaurant-pos-v2.7';
 
 const STATIC_ASSETS = [
   '/',
   '/login',
+  '/favicon.ico',
   '/manifest.json',
   '/static/css/style.css',
-  '/static/css/style.css?v=2.6',
+  '/static/css/style.css?v=2.7',
   '/static/js/app.js',
-  '/static/js/app.js?v=2.6',
+  '/static/js/app.js?v=2.7',
   '/static/js/db.js',
-  '/static/js/db.js?v=2.6',
+  '/static/js/db.js?v=2.7',
+  '/static/icons/logo.png',
+  '/static/icons/favicon-32x32.png',
   '/static/icons/icon-72x72.png',
   '/static/icons/icon-96x96.png',
   '/static/icons/icon-144x144.png',
