@@ -14,6 +14,19 @@ def client():
     with app.test_client() as client:
         yield client
 
+def test_frontend_and_static_routes(client):
+    for path in (
+        "/",
+        "/manifest.json",
+        "/sw.js",
+        "/static/css/style.css",
+        "/static/js/db.js",
+        "/static/js/app.js",
+        "/static/icons/icon-192x192.png",
+    ):
+        res = client.get(path)
+        assert res.status_code == 200, f"Expected 200 for {path}, got {res.status_code}"
+
 def test_health(client):
     res = client.get("/api/health")
     assert res.status_code == 200

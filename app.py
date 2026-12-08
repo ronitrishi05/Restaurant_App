@@ -24,9 +24,10 @@ from database import get_db, DB_PATH
 import excel_manager
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-STATIC_DIR = os.path.join(BASE_DIR, "static")
+PUBLIC_DIR = os.path.join(BASE_DIR, "public")
+STATIC_DIR = os.path.join(PUBLIC_DIR, "static")
 
-app = Flask(__name__, static_folder=STATIC_DIR, template_folder=STATIC_DIR)
+app = Flask(__name__, static_folder=STATIC_DIR, static_url_path="/static", template_folder=PUBLIC_DIR)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "restaurant-puri-offline-secret-key-2026")
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50MB max upload
 
@@ -125,15 +126,15 @@ def perform_auto_backup():
 
 @app.route("/")
 def index():
-    return send_from_directory(STATIC_DIR, "index.html")
+    return send_from_directory(PUBLIC_DIR, "index.html")
 
 @app.route("/manifest.json")
 def manifest():
-    return send_from_directory(STATIC_DIR, "manifest.json", mimetype="application/manifest+json")
+    return send_from_directory(PUBLIC_DIR, "manifest.json", mimetype="application/manifest+json")
 
 @app.route("/sw.js")
 def service_worker():
-    return send_from_directory(STATIC_DIR, "sw.js", mimetype="application/javascript")
+    return send_from_directory(PUBLIC_DIR, "sw.js", mimetype="application/javascript")
 
 # ==================== SYSTEM & HEALTH APIS ====================
 

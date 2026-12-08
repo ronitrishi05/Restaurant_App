@@ -1,11 +1,11 @@
 """
 generate_icons.py
-Creates crisp PWA icons in static/icons/
+Creates crisp PWA icons in public/static/icons/
 """
 from PIL import Image, ImageDraw, ImageFont
 import os
 
-icons_dir = os.path.join("static", "icons")
+icons_dir = os.path.join("public", "static", "icons")
 os.makedirs(icons_dir, exist_ok=True)
 
 sizes = [72, 96, 128, 144, 152, 192, 384, 512]
