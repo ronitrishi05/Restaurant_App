@@ -1,15 +1,16 @@
 // static/sw.js - Service Worker for Offline Restaurant POS
-const CACHE_NAME = 'restaurant-pos-v2.5';
+const CACHE_NAME = 'restaurant-pos-v2.6';
 
 const STATIC_ASSETS = [
   '/',
+  '/login',
   '/manifest.json',
   '/static/css/style.css',
-  '/static/css/style.css?v=2.5',
+  '/static/css/style.css?v=2.6',
   '/static/js/app.js',
-  '/static/js/app.js?v=2.5',
+  '/static/js/app.js?v=2.6',
   '/static/js/db.js',
-  '/static/js/db.js?v=2.5',
+  '/static/js/db.js?v=2.6',
   '/static/icons/icon-72x72.png',
   '/static/icons/icon-96x96.png',
   '/static/icons/icon-144x144.png',
@@ -43,6 +44,12 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
+
+  // Auth endpoints must always go directly to the network
+  if (url.pathname.startsWith('/api/auth/')) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
 
   // For API endpoints, prefer network, fall back to offline handling
   if (url.pathname.startsWith('/api/')) {

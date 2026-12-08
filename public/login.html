@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Sign In — Indian Restaurant POS &amp; Accounts</title>
+  <meta name="description" content="Sign in to Indian Restaurant POS and Excel Accounts System">
+  <meta name="theme-color" content="#1e293b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.6">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192x192.png">
+</head>
+<body class="login-page-body">
+  <main class="login-wrapper">
+    <section class="login-card" aria-labelledby="login-heading">
+      <div class="login-brand">
+        <div class="brand-logo login-brand-logo">IR</div>
+        <div>
+          <h1 id="login-heading">Indian Restaurant</h1>
+          <p>C.T. Road, Puri-2 • POS &amp; Accounts</p>
+        </div>
+      </div>
+
+      <div class="login-intro">
+        <h2>Staff Sign In</h2>
+        <p>Enter your assigned phone number and password to access the shared POS system.</p>
+      </div>
+
+      <div id="login-error" class="login-error-box" role="alert" hidden></div>
+
+      <form id="login-form" class="login-form" novalidate>
+        <div class="form-group">
+          <label for="login-phone">Phone Number</label>
+          <input
+            type="tel"
+            id="login-phone"
+            name="phone_number"
+            class="form-input"
+            inputmode="numeric"
+            autocomplete="username"
+            placeholder="Enter 10-digit phone number"
+            required
+          >
+        </div>
+
+        <div class="form-group">
+          <label for="login-password">Password</label>
+          <div class="password-input-wrap">
+            <input
+              type="password"
+              id="login-password"
+              name="password"
+              class="form-input password-field"
+              autocomplete="current-password"
+              placeholder="Enter your password"
+              required
+            >
+            <button
+              type="button"
+              id="btn-toggle-password"
+              class="password-toggle-btn"
+              aria-label="Show password"
+              aria-pressed="false"
+            >
+              <span id="toggle-password-label">Show</span>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" id="btn-login-submit" class="btn btn-primary btn-large login-submit-btn">
+          Sign In to POS
+        </button>
+      </form>
+
+      <div class="login-footer-note">
+        Authorized staff accounts only • Shared central order database
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const form = document.getElementById('login-form');
+      const phoneInput = document.getElementById('login-phone');
+      const passwordInput = document.getElementById('login-password');
+      const toggleBtn = document.getElementById('btn-toggle-password');
+      const toggleLabel = document.getElementById('toggle-password-label');
+      const submitBtn = document.getElementById('btn-login-submit');
+      const errorBox = document.getElementById('login-error');
+
+      function showError(msg) {
+        errorBox.textContent = msg;
+        errorBox.hidden = false;
+      }
+
+      function clearError() {
+        errorBox.textContent = '';
+        errorBox.hidden = true;
+      }
+
+      // Check if user already has a valid active session
+      fetch('/api/auth/me', { cache: 'no-store', credentials: 'same-origin' })
+        .then((res) => {
+          if (res.ok) {
+            window.location.replace('/');
+          }
+        })
+        .catch(() => {});
+
+      toggleBtn.addEventListener('click', () => {
+        const isHidden = passwordInput.type === 'password';
+        passwordInput.type = isHidden ? 'text' : 'password';
+        toggleLabel.textContent = isHidden ? 'Hide' : 'Show';
+        toggleBtn.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
+        toggleBtn.setAttribute('aria-pressed', isHidden ? 'true' : 'false');
+      });
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clearError();
+
+        const phone = phoneInput.value.trim().replace(/[\s-]/g, '');
+        const password = passwordInput.value;
+
+        if (!phone) {
+          showError('Please enter your phone number.');
+          phoneInput.focus();
+          return;
+        }
+        if (!password) {
+          showError('Please enter your password.');
+          passwordInput.focus();
+          return;
+        }
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Signing in...';
+
+        try {
+          const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ phone_number: phone, password: password })
+          });
+
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.success) {
+            try {
+              localStorage.setItem('restaurant_pos_auth_user_v1', JSON.stringify(data.user));
+            } catch (storageErr) {}
+            window.location.replace('/');
+            return;
+          }
+
+          showError(data.error || 'Invalid phone number or password.');
+        } catch (err) {
+          showError('Unable to reach server. Please check your connection and try again.');
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Sign In to POS';
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

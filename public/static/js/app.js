@@ -2,6 +2,7 @@
 
 const SLOT_ORDERS_STORAGE_KEY = 'restaurant_pos_slot_orders_v1';
 const ACTIVE_SLOT_STORAGE_KEY = 'restaurant_pos_active_slot_v1';
+const AUTH_USER_STORAGE_KEY = 'restaurant_pos_auth_user_v1';
 
 const ORDER_SLOTS = [
   { id: 'table-1', label: 'Table 1', type: 'table' },
@@ -27,12 +28,112 @@ let state = {
   activeCategory: 'all',
   posSearchQuery: '',
   selectedPayment: 'Cash',
-  serverInfo: null
+  serverInfo: null,
+  currentUser: null
 };
+
+// ---------------- AUTHENTICATION & SESSION GUARD ----------------
+
+function redirectToLogin() {
+  state.currentUser = null;
+  try {
+    localStorage.removeItem(AUTH_USER_STORAGE_KEY);
+  } catch (e) {}
+  if (window.location.pathname !== '/login') {
+    window.location.replace('/login');
+  }
+}
+
+function applyAuthenticatedUser(user) {
+  state.currentUser = user;
+  try {
+    localStorage.setItem(AUTH_USER_STORAGE_KEY, JSON.stringify(user));
+  } catch (e) {}
+  document.body.classList.remove('auth-pending');
+  const chip = document.getElementById('header-user-chip');
+  const nameEl = document.getElementById('header-user-name');
+  if (nameEl && user) {
+    nameEl.textContent = `${user.username} • ${user.phone_number}`;
+  }
+  if (chip) {
+    chip.hidden = false;
+  }
+}
+
+async function authFetch(url, options = {}) {
+  const opts = { credentials: 'same-origin', ...options };
+  const res = await fetch(url, opts);
+  if (res.status === 401) {
+    redirectToLogin();
+  }
+  return res;
+}
+
+async function ensureAuthenticated() {
+  try {
+    const res = await fetch('/api/auth/me', { cache: 'no-store', credentials: 'same-origin' });
+    if (res.status === 401) {
+      redirectToLogin();
+      return false;
+    }
+    if (res.ok) {
+      const data = await res.json();
+      if (data.authenticated && data.user) {
+        applyAuthenticatedUser(data.user);
+        return true;
+      }
+      redirectToLogin();
+      return false;
+    }
+  } catch (err) {
+    // Offline fallback only if this device already has an active cached session
+    try {
+      const raw = localStorage.getItem(AUTH_USER_STORAGE_KEY);
+      if (raw) {
+        const cachedUser = JSON.parse(raw);
+        if (cachedUser && cachedUser.phone_number) {
+          applyAuthenticatedUser(cachedUser);
+          return true;
+        }
+      }
+    } catch (e) {}
+  }
+  redirectToLogin();
+  return false;
+}
+
+async function handleLogout() {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch (e) {}
+  redirectToLogin();
+}
+
+function formatOrderCreator(ord) {
+  const uname = (ord && ord.created_by_username) ? String(ord.created_by_username).trim() : '';
+  const phone = (ord && ord.created_by_phone) ? String(ord.created_by_phone).trim() : '';
+  if (uname && phone) {
+    return `<span class="creator-badge">${escapeHtml(uname)}</span><span class="creator-sub">${escapeHtml(phone)}</span>`;
+  }
+  if (uname || phone) {
+    return `<span class="creator-badge">${escapeHtml(uname || phone)}</span>`;
+  }
+  return `<span class="creator-sub">-</span>`;
+}
+
+function formatOrderCreatorText(ord) {
+  const uname = (ord && ord.created_by_username) ? String(ord.created_by_username).trim() : '';
+  const phone = (ord && ord.created_by_phone) ? String(ord.created_by_phone).trim() : '';
+  if (uname && phone) return `${uname} (${phone})`;
+  return uname || phone || '-';
+}
 
 // ---------------- INITIALIZATION & SERVICE WORKER ----------------
 
 document.addEventListener('DOMContentLoaded', async () => {
+  const isAuthenticated = await ensureAuthenticated();
+  if (!isAuthenticated) return;
+
   // Mobile / WebView detection
   const ua = navigator.userAgent || '';
   if (ua.includes('wv') || ua.includes('Version/4.0') || (ua.includes('Android') && !ua.includes('Mobile Safari'))) {
@@ -149,8 +250,13 @@ function initInstallBanner() {
 
 async function checkConnection() {
   try {
-    const res = await fetch('/api/health', { cache: 'no-store' });
+    const res = await fetch('/api/health', { cache: 'no-store', credentials: 'same-origin' });
     if (res.ok) {
+      const healthData = await res.json().catch(() => ({}));
+      if (healthData.authenticated === false) {
+        redirectToLogin();
+        return false;
+      }
       const wasOffline = !state.isOnline;
       state.isOnline = true;
       updateConnectionUI(true);
@@ -207,11 +313,12 @@ async function syncPendingOrders() {
   showToast(`Uploading ${pending.length} offline orders to server...`, 'info');
 
   try {
-    const res = await fetch('/api/orders', {
+    const res = await authFetch('/api/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ orders: pending })
     });
+    if (res.status === 401) return;
 
     const data = await res.json();
     if (data.success) {
@@ -277,7 +384,8 @@ function switchTab(tabName) {
 async function loadCategories() {
   if (state.isOnline) {
     try {
-      const res = await fetch('/api/categories');
+      const res = await authFetch('/api/categories');
+      if (res.status === 401) return;
       const data = await res.json();
       if (data.success && data.categories.length > 0) {
         state.categories = data.categories;
@@ -293,7 +401,8 @@ async function loadCategories() {
 async function loadMenu() {
   if (state.isOnline) {
     try {
-      const res = await fetch('/api/menu');
+      const res = await authFetch('/api/menu');
+      if (res.status === 401) return;
       const data = await res.json();
       if (data.success && data.items.length > 0) {
         state.menuItems = data.items;
@@ -713,11 +822,12 @@ async function submitOrder(options = {}) {
 
   if (state.isOnline) {
     try {
-      const res = await fetch('/api/orders', {
+      const res = await authFetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(orderPayload)
       });
+      if (res.status === 401) return;
       const data = await res.json();
       if (data.success && data.order) {
         savedOnServer = true;
@@ -858,10 +968,12 @@ function buildBillHtml(bill, includeInternalStats = false) {
     `;
   }).join('');
 
+  const creatorText = formatOrderCreatorText(bill);
   const internalStatsHtml = includeInternalStats ? `
     <div class="bill-internal-stats no-print">
       <span>Est. Food Cost: <b>₹${totalCost.toFixed(2)}</b></span>
       <span>Est. Gross Profit: <b>₹${grossProfit.toFixed(2)}</b></span>
+      ${creatorText !== '-' ? `<span>Created By: <b>${escapeHtml(creatorText)}</b></span>` : ''}
     </div>
   ` : '';
 
@@ -997,7 +1109,9 @@ async function loadDashboard() {
         order_number: `OFFLINE-${idx + 1}`,
         order_time: o.order_time || '',
         total_sale: oSale,
-        payment_method: o.payment_method || 'Cash'
+        payment_method: o.payment_method || 'Cash',
+        created_by_username: state.currentUser ? state.currentUser.username : '',
+        created_by_phone: state.currentUser ? state.currentUser.phone_number : ''
       });
     });
 
@@ -1036,7 +1150,7 @@ async function loadDashboard() {
     const recentBody = document.getElementById('dash-recent-orders-body');
     const recentMobile = document.getElementById('dash-recent-orders-mobile');
     if (recentRows.length === 0) {
-      if (recentBody) recentBody.innerHTML = `<tr><td colspan="4" style="text-align:center;">No offline orders queued today</td></tr>`;
+      if (recentBody) recentBody.innerHTML = `<tr><td colspan="5" style="text-align:center;">No offline orders queued today</td></tr>`;
       if (recentMobile) recentMobile.innerHTML = `<div class="empty-state-card">No offline orders queued today</div>`;
     } else {
       const top5 = recentRows.slice(-5).reverse();
@@ -1045,6 +1159,7 @@ async function loadDashboard() {
           <tr>
             <td><b>${escapeHtml(o.order_number)}</b></td>
             <td>${escapeHtml(o.order_time)}</td>
+            <td>${formatOrderCreator(o)}</td>
             <td><b>₹${o.total_sale}</b></td>
             <td><span class="badge warning">${escapeHtml(o.payment_method)} (Pending)</span></td>
           </tr>
@@ -1055,7 +1170,7 @@ async function loadDashboard() {
           <div class="mobile-recent-order-item">
             <div>
               <div style="font-weight:700; font-size:0.9rem;">${escapeHtml(o.order_number)}</div>
-              <div style="font-size:0.75rem; color:var(--text-muted);">${escapeHtml(o.order_time)}</div>
+              <div style="font-size:0.75rem; color:var(--text-muted);">${escapeHtml(o.order_time)} • By ${escapeHtml(formatOrderCreatorText(o))}</div>
             </div>
             <div style="text-align:right;">
               <div style="font-weight:800; color:var(--primary);">₹${o.total_sale}</div>
@@ -1069,7 +1184,8 @@ async function loadDashboard() {
   }
 
   try {
-    const res = await fetch('/api/reports/dashboard');
+    const res = await authFetch('/api/reports/dashboard');
+    if (res.status === 401) return;
     const data = await res.json();
     if (!data.success) return;
 
@@ -1108,7 +1224,7 @@ async function loadDashboard() {
     const recentBody = document.getElementById('dash-recent-orders-body');
     const recentMobile = document.getElementById('dash-recent-orders-mobile');
     if (data.recent_orders.length === 0) {
-      if (recentBody) recentBody.innerHTML = `<tr><td colspan="4" style="text-align:center;">No orders placed today yet</td></tr>`;
+      if (recentBody) recentBody.innerHTML = `<tr><td colspan="5" style="text-align:center;">No orders placed today yet</td></tr>`;
       if (recentMobile) recentMobile.innerHTML = `<div class="empty-state-card">No orders placed today yet</div>`;
     } else {
       if (recentBody) {
@@ -1116,6 +1232,7 @@ async function loadDashboard() {
           <tr>
             <td><b>${escapeHtml(o.order_number)}</b></td>
             <td>${escapeHtml(o.order_time)}</td>
+            <td>${formatOrderCreator(o)}</td>
             <td><b>₹${o.total_sale}</b></td>
             <td><span class="badge ${o.payment_method === 'Cash' ? 'success' : (o.payment_method === 'UPI' ? 'info' : 'warning')}">${escapeHtml(o.payment_method)}</span></td>
           </tr>
@@ -1126,7 +1243,7 @@ async function loadDashboard() {
           <div class="mobile-recent-order-item">
             <div>
               <div style="font-weight:700; font-size:0.9rem;">${escapeHtml(o.order_number)}</div>
-              <div style="font-size:0.75rem; color:var(--text-muted);">${escapeHtml(o.order_time)}</div>
+              <div style="font-size:0.75rem; color:var(--text-muted);">${escapeHtml(o.order_time)} • By ${escapeHtml(formatOrderCreatorText(o))}</div>
             </div>
             <div style="text-align:right;">
               <div style="font-weight:800; color:var(--primary);">₹${o.total_sale}</div>
@@ -1146,14 +1263,14 @@ async function loadDashboard() {
 async function loadOrders(filterDate = null) {
   const tbody = document.getElementById('orders-table-body');
   const mContainer = document.getElementById('orders-mobile-cards');
-  if (tbody) tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;">Loading orders...</td></tr>`;
+  if (tbody) tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;">Loading orders...</td></tr>`;
   if (mContainer) mContainer.innerHTML = `<div class="empty-state-card">Loading orders...</div>`;
 
   if (!state.isOnline) {
     const pending = await getPendingOfflineOrders();
     const filteredPending = filterDate ? pending.filter(o => o.order_date === filterDate) : pending;
     if (filteredPending.length === 0) {
-      if (tbody) tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;">Offline mode — no pending orders for this date</td></tr>`;
+      if (tbody) tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;">Offline mode — no pending orders for this date</td></tr>`;
       if (mContainer) mContainer.innerHTML = `<div class="empty-state-card">Offline mode — no pending orders for this date</div>`;
       return;
     }
@@ -1165,11 +1282,16 @@ async function loadOrders(filterDate = null) {
         return `${i.item_name} (×${i.quantity})`;
       }).join(', ');
       const oProfit = oSale - oCost;
+      const offlineOrdMeta = {
+        created_by_username: state.currentUser ? state.currentUser.username : '',
+        created_by_phone: state.currentUser ? state.currentUser.phone_number : ''
+      };
       return {
         tableRow: `
           <tr>
             <td><b>OFFLINE-${filteredPending.length - idx}</b></td>
             <td>${ord.order_date} ${ord.order_time}</td>
+            <td>${formatOrderCreator(offlineOrdMeta)}</td>
             <td style="max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(itemsSummary)}">
               ${escapeHtml(itemsSummary)}
             </td>
@@ -1192,7 +1314,7 @@ async function loadOrders(filterDate = null) {
               <span class="moc-id">OFFLINE-${filteredPending.length - idx}</span>
               <span class="badge warning">PENDING SYNC</span>
             </div>
-            <div class="moc-time">${ord.order_date} • ${ord.order_time}</div>
+            <div class="moc-time">${ord.order_date} • ${ord.order_time} • By ${escapeHtml(formatOrderCreatorText(offlineOrdMeta))}</div>
             <div class="moc-items">${escapeHtml(itemsSummary)}</div>
             <div class="moc-footer">
               <div class="moc-amounts">
@@ -1220,10 +1342,11 @@ async function loadOrders(filterDate = null) {
   }
 
   try {
-    const res = await fetch(url);
+    const res = await authFetch(url);
+    if (res.status === 401) return;
     const data = await res.json();
     if (!data.success || data.orders.length === 0) {
-      if (tbody) tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;">No orders found for this date</td></tr>`;
+      if (tbody) tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;">No orders found for this date</td></tr>`;
       if (mContainer) mContainer.innerHTML = `<div class="empty-state-card">No orders found for this date</div>`;
       return;
     }
@@ -1238,6 +1361,7 @@ async function loadOrders(filterDate = null) {
           <tr style="${isCancelled ? 'opacity:0.6; text-decoration:line-through;' : ''}">
             <td><b>${escapeHtml(ord.order_number)}</b></td>
             <td>${ord.order_date} ${ord.order_time}</td>
+            <td>${formatOrderCreator(ord)}</td>
             <td style="max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(itemsSummary)}">
               ${escapeHtml(itemsSummary)}
             </td>
@@ -1264,7 +1388,7 @@ async function loadOrders(filterDate = null) {
                 <span class="badge ${isCancelled ? 'danger' : 'success'}">${ord.status}</span>
               </div>
             </div>
-            <div class="moc-time">${ord.order_date} • ${ord.order_time}</div>
+            <div class="moc-time">${ord.order_date} • ${ord.order_time} • By ${escapeHtml(formatOrderCreatorText(ord))}</div>
             <div class="moc-items">${escapeHtml(itemsSummary)}</div>
             <div class="moc-footer">
               <div class="moc-amounts">
@@ -1285,7 +1409,7 @@ async function loadOrders(filterDate = null) {
     if (tbody) tbody.innerHTML = htmlRows.map(r => r.tableRow).join('');
     if (mContainer) mContainer.innerHTML = htmlRows.map(r => r.mobileCard).join('');
   } catch (err) {
-    if (tbody) tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color:var(--danger);">Failed to load orders: ${err}</td></tr>`;
+    if (tbody) tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; color:var(--danger);">Failed to load orders: ${err}</td></tr>`;
     if (mContainer) mContainer.innerHTML = `<div class="empty-state-card" style="color:var(--danger);">Failed to load orders: ${err}</div>`;
   }
 }
@@ -1344,7 +1468,8 @@ async function viewOfflineReceipt(clientOrderId, autoPrint = false) {
 
 async function viewReceipt(orderId, autoPrint = false) {
   try {
-    const res = await fetch(`/api/orders/${orderId}`);
+    const res = await authFetch(`/api/orders/${orderId}`);
+    if (res.status === 401) return;
     const data = await res.json();
     if (!data.success) return;
 
@@ -1373,11 +1498,12 @@ async function cancelOrderPrompt(orderId, orderNum) {
   if (!reason) return;
 
   try {
-    const res = await fetch(`/api/orders/${orderId}/cancel`, {
+    const res = await authFetch(`/api/orders/${orderId}/cancel`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason: reason })
     });
+    if (res.status === 401) return;
     const data = await res.json();
     if (data.success) {
       showToast(`Order ${orderNum} cancelled.`, 'success');
@@ -1510,11 +1636,12 @@ async function saveDishForm(e) {
       method = 'PUT';
     }
 
-    const res = await fetch(url, {
+    const res = await authFetch(url, {
       method: method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
+    if (res.status === 401) return;
 
     const data = await res.json();
     if (data.success) {
@@ -1544,7 +1671,8 @@ async function loadReports() {
   if (params.length > 0) url += `?${params.join('&')}`;
 
   try {
-    const res = await fetch(url);
+    const res = await authFetch(url);
+    if (res.status === 401) return;
     const data = await res.json();
     if (!data.success) return;
 
@@ -1642,7 +1770,8 @@ async function triggerExcelSync() {
   resDiv.innerHTML = '';
 
   try {
-    const res = await fetch('/api/excel/sync', { method: 'POST' });
+    const res = await authFetch('/api/excel/sync', { method: 'POST' });
+    if (res.status === 401) return;
     const data = await res.json();
     if (data.success) {
       showToast('Master Excel workbook updated successfully!', 'success');
@@ -1666,7 +1795,8 @@ async function triggerExcelSync() {
 async function loadExpenses() {
   const tbody = document.getElementById('expenses-table-body');
   try {
-    const res = await fetch('/api/expenses');
+    const res = await authFetch('/api/expenses');
+    if (res.status === 401) return;
     const data = await res.json();
     if (!data.success || data.expenses.length === 0) {
       tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;">No recent expenses recorded</td></tr>`;
@@ -1697,11 +1827,12 @@ async function addExpenseForm(e) {
   const staff = document.getElementById('exp-staff').value.trim();
 
   try {
-    const res = await fetch('/api/expenses', {
+    const res = await authFetch('/api/expenses', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ date: d, category: cat, amount: amt, staff_name: staff })
     });
+    if (res.status === 401) return;
     const data = await res.json();
     if (data.success) {
       showToast('Expense recorded!', 'success');
@@ -1717,7 +1848,8 @@ async function addExpenseForm(e) {
 async function deleteExpenseItem(id) {
   if (!confirm('Delete this expense?')) return;
   try {
-    const res = await fetch(`/api/expenses/${id}`, { method: 'DELETE' });
+    const res = await authFetch(`/api/expenses/${id}`, { method: 'DELETE' });
+    if (res.status === 401) return;
     const data = await res.json();
     if (data.success) {
       showToast('Expense removed', 'info');
@@ -1732,7 +1864,8 @@ async function deleteExpenseItem(id) {
 
 async function loadSettingsTab() {
   try {
-    const res = await fetch('/api/system-info');
+    const res = await authFetch('/api/system-info');
+    if (res.status === 401) return;
     const data = await res.json();
     state.serverInfo = data;
 
@@ -1847,10 +1980,11 @@ async function handleDatabaseRestore(file) {
   showToast('Restoring database...', 'info');
 
   try {
-    const res = await fetch('/api/backup/restore', {
+    const res = await authFetch('/api/backup/restore', {
       method: 'POST',
       body: formData
     });
+    if (res.status === 401) return;
 
     const data = await res.json();
     if (data.success) {
@@ -1867,6 +2001,12 @@ async function handleDatabaseRestore(file) {
 // ---------------- EVENT LISTENERS SETUP ----------------
 
 function setupEventListeners() {
+  // Logout button
+  const btnLogout = document.getElementById('btn-logout');
+  if (btnLogout) {
+    btnLogout.addEventListener('click', handleLogout);
+  }
+
   // Manual sync button
   document.getElementById('btn-manual-sync').addEventListener('click', async () => {
     await checkConnection();

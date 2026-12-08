@@ -3,20 +3,50 @@ test_integration.py
 Full end-to-end integration and verification test suite.
 """
 import os
+import shutil
 import sqlite3
 import pytest
 import uuid
 import openpyxl
+from werkzeug.security import generate_password_hash
+import app as app_module
 from app import app
 import database
 import excel_manager
 
+TEST_USER = ("IntegrationTester", "3333333333", "integration-test-pass")
+
+
 @pytest.fixture
-def client():
+def client(tmp_path, monkeypatch):
+    db_file = str(tmp_path / "integration_restaurant.db")
+    backup_dir = str(tmp_path / "backups")
+    export_dir = str(tmp_path / "exports")
+    excel_copy = str(tmp_path / "INDIAN RESTAURANT.xlsx")
+    shutil.copy2(excel_manager.TEMPLATE_ACCOUNTS_EXCEL_PATH, excel_copy)
+
+    monkeypatch.setattr(database, "DB_PATH", db_file)
+    monkeypatch.setattr(app_module, "DB_PATH", db_file)
+    monkeypatch.setattr(app_module, "BACKUP_DIR", backup_dir)
+    monkeypatch.setattr(excel_manager, "ACCOUNTS_EXCEL_PATH", excel_copy)
+    monkeypatch.setattr(excel_manager, "BACKUP_DIR", backup_dir)
+    monkeypatch.setattr(excel_manager, "EXPORT_DIR", export_dir)
+    monkeypatch.setattr(app_module, "_INITIALIZED", False)
+
+    test_users = [(TEST_USER[0], TEST_USER[1], generate_password_hash(TEST_USER[2]))]
+    monkeypatch.setattr(database, "AUTHORIZED_USERS", test_users)
+
     app.config["TESTING"] = True
     database.init_db()
     database.seed_menu_from_excel()
+    app_module._INITIALIZED = True
+
     with app.test_client() as client:
+        login_res = client.post("/api/auth/login", json={
+            "phone_number": TEST_USER[1],
+            "password": TEST_USER[2],
+        })
+        assert login_res.status_code == 200
         yield client
 
 def test_full_order_lifecycle_and_pricing_snapshot(client):
@@ -124,12 +154,30 @@ def test_all_payment_methods_and_reports(client):
 def test_excel_preservation_and_detailed_order_sheet(client):
     """
     Crucial verification:
-    1. Runs Excel sync.
-    2. Inspects INDIAN RESTAURANT.xlsx with openpyxl.
-    3. Confirms that existing November and October monthly sheets exist.
-    4. Confirms that salary sections and existing manual grocery entries are intact.
-    5. Confirms that the ORDER_DETAILS tab exists with formatted order columns.
+    1. Creates an order as authenticated user.
+    2. Runs Excel sync.
+    3. Inspects INDIAN RESTAURANT.xlsx with openpyxl.
+    4. Confirms that existing November and October monthly sheets exist.
+    5. Confirms that salary sections and existing manual grocery entries are intact.
+    6. Confirms that the ORDER_DETAILS tab exists with formatted order columns including Created By.
     """
+    client.post("/api/orders", json={
+        "client_order_id": str(uuid.uuid4()),
+        "order_date": "2026-11-24",
+        "order_time": "16:00:00",
+        "payment_method": "Cash",
+        "items": [
+            {
+                "menu_item_id": 1,
+                "item_name": "Puri Sabji",
+                "category_name": "VEG CURRY",
+                "quantity": 1,
+                "unit_sale_price": 60.0,
+                "unit_cost_price": 15.0
+            }
+        ]
+    })
+
     sync_res = client.post("/api/excel/sync")
     assert sync_res.status_code == 200
     assert sync_res.get_json()["success"] is True
@@ -170,7 +218,9 @@ def test_excel_preservation_and_detailed_order_sheet(client):
     assert ws_orders.cell(row=1, column=1).value == "Order No"
     assert ws_orders.cell(row=1, column=4).value == "Food Item"
     assert ws_orders.cell(row=1, column=11).value == "Gross Profit (Rs)"
+    assert ws_orders.cell(row=1, column=14).value == "Created By"
     assert ws_orders.max_row > 1  # Contains order lines
+    assert ws_orders.cell(row=2, column=14).value == f"{TEST_USER[0]} ({TEST_USER[1]})"
 
 def test_order_cancellation_audit(client):
     """

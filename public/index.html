@@ -11,10 +11,12 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Restaurant POS">
   <link rel="manifest" href="/manifest.json">
-  <link rel="stylesheet" href="/static/css/style.css?v=2.5">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.6">
   <link rel="apple-touch-icon" href="/static/icons/icon-192x192.png">
 </head>
-<body>
+<body class="auth-pending">
+
+  <div id="auth-gate-screen" class="auth-gate-screen">Verifying session...</div>
 
   <!-- Top Header -->
   <header class="app-header">
@@ -33,6 +35,10 @@
       <button id="btn-manual-sync" class="btn-sync" title="Sync offline orders">
         <span id="sync-btn-label">Sync</span>
       </button>
+      <div id="header-user-chip" class="user-chip" hidden>
+        <span class="user-chip-name" id="header-user-name"></span>
+        <button type="button" id="btn-logout" class="btn-logout" title="Sign out">Logout</button>
+      </div>
     </div>
   </header>
 
@@ -258,12 +264,13 @@
                   <tr>
                     <th>Order #</th>
                     <th>Time</th>
+                    <th>Created By</th>
                     <th>Amount</th>
                     <th>Method</th>
                   </tr>
                 </thead>
                 <tbody id="dash-recent-orders-body">
-                  <tr><td colspan="4" style="text-align:center;">No orders placed today yet</td></tr>
+                  <tr><td colspan="5" style="text-align:center;">No orders placed today yet</td></tr>
                 </tbody>
               </table>
             </div>
@@ -294,6 +301,7 @@
               <tr>
                 <th>Order No</th>
                 <th>Date & Time</th>
+                <th>Created By</th>
                 <th>Items Ordered</th>
                 <th>Total Sale</th>
                 <th>Food Cost</th>
@@ -304,7 +312,7 @@
               </tr>
             </thead>
             <tbody id="orders-table-body">
-              <tr><td colspan="9" style="text-align:center;">Loading orders...</td></tr>
+              <tr><td colspan="10" style="text-align:center;">Loading orders...</td></tr>
             </tbody>
           </table>
         </div>
@@ -824,7 +832,7 @@
   <div id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="/static/js/db.js?v=2.5"></script>
-  <script src="/static/js/app.js?v=2.5"></script>
+  <script src="/static/js/db.js?v=2.6"></script>
+  <script src="/static/js/app.js?v=2.6"></script>
 </body>
 </html>

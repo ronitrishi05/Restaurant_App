@@ -19,6 +19,16 @@ DB_PATH = os.path.join(RUNTIME_DIR, "restaurant.db")
 DATABASE_URL = os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or ""
 USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 
+# Predefined authorized accounts: (username, phone_number, salted pbkdf2:sha256 hash)
+# Plaintext passwords are never stored in source control, the database, or frontend code.
+AUTHORIZED_USERS = [
+    ("Rishi", "7657094157", "pbkdf2:sha256:600000$Kyf12Jc311kDdAoW$cba3b5d7c8d847cb77f99a6ac53aea93dd3cdb9f2b178f66e7f58d7b871647ee"),
+    ("Tiki", "9040174173", "pbkdf2:sha256:600000$BKMV7VGn7CWAuaMY$822abee956d0abec89b6b92a6c7f966119835ffa066828bb89e98227b5484d99"),
+    ("Rubi", "8249077977", "pbkdf2:sha256:600000$uqZeHTiku0haP9D6$36ba9ffbc8b7d53b49dadf280a9f3ab8ab57c1191fa00af94d70f0bbefe966a4"),
+    ("Kuna", "7853805011", "pbkdf2:sha256:600000$TPW7qnyQ7c1i78X7$fe99f8ab40c7940ad85dae42145489a33eac951d1f4e03a6b9bd7824ba2e9fe7"),
+    ("Tester", "9876543210", "pbkdf2:sha256:600000$MK3qq9Q0oab6dize$366f420c22ec5bbffae7e0bdb2c837ed9b62fddc51ba44ed6c2a84828e1b1d14"),
+]
+
 
 def _translate_qmark_to_pyformat(sql):
     """Replaces SQLite '?' placeholders with '%s' outside single-quoted string literals."""
@@ -125,11 +135,53 @@ def get_db():
     return conn
 
 
+def sync_authorized_users(conn=None, users=None):
+    """Ensures only the predefined authorized accounts exist and are active."""
+    user_list = AUTHORIZED_USERS if users is None else users
+    owns_conn = conn is None
+    if owns_conn:
+        conn = get_db()
+
+    cursor = conn.cursor()
+    allowed_phones = []
+    for username, phone_number, password_hash in user_list:
+        allowed_phones.append(phone_number)
+        cursor.execute("""
+            INSERT INTO users (username, phone_number, password_hash, is_active)
+            VALUES (?, ?, ?, 1)
+            ON CONFLICT(phone_number) DO UPDATE SET
+                username = excluded.username,
+                password_hash = excluded.password_hash,
+                is_active = 1
+        """, (username, phone_number, password_hash))
+
+    if allowed_phones:
+        placeholders = ", ".join(["?"] * len(allowed_phones))
+        cursor.execute(
+            f"UPDATE users SET is_active = 0 WHERE phone_number NOT IN ({placeholders})",
+            tuple(allowed_phones),
+        )
+    else:
+        cursor.execute("UPDATE users SET is_active = 0")
+
+    if owns_conn:
+        conn.commit()
+        conn.close()
+
+
 def init_db():
-    """Initializes tables and indexes."""
+    """Initializes tables, safe schema migrations, indexes, and authorized users."""
     conn = get_db()
     if USE_POSTGRES:
         statements = [
+            """CREATE TABLE IF NOT EXISTS users (
+                id SERIAL PRIMARY KEY,
+                username TEXT NOT NULL,
+                phone_number TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                is_active INTEGER DEFAULT 1,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )""",
             """CREATE TABLE IF NOT EXISTS categories (
                 id SERIAL PRIMARY KEY,
                 name TEXT UNIQUE NOT NULL,
@@ -159,9 +211,15 @@ def init_db():
                 status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK(status IN ('COMPLETED', 'CANCELLED')),
                 cancel_reason TEXT DEFAULT NULL,
                 notes TEXT DEFAULT NULL,
+                created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                created_by_username TEXT DEFAULT NULL,
+                created_by_phone TEXT DEFAULT NULL,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 synced_at TEXT DEFAULT CURRENT_TIMESTAMP
             )""",
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL",
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by_username TEXT DEFAULT NULL",
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by_phone TEXT DEFAULT NULL",
             """CREATE TABLE IF NOT EXISTS order_items (
                 id SERIAL PRIMARY KEY,
                 order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
@@ -183,8 +241,10 @@ def init_db():
                 staff_name TEXT DEFAULT NULL,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )""",
+            "CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone_number)",
             "CREATE INDEX IF NOT EXISTS idx_orders_date ON orders(order_date)",
             "CREATE INDEX IF NOT EXISTS idx_orders_client_id ON orders(client_order_id)",
+            "CREATE INDEX IF NOT EXISTS idx_orders_created_by ON orders(created_by_user_id)",
             "CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id)",
             "CREATE INDEX IF NOT EXISTS idx_menu_items_category ON menu_items(category_id)"
         ]
@@ -192,11 +252,21 @@ def init_db():
             cur = conn.cursor()
             for stmt in statements:
                 cur.execute(stmt)
+            sync_authorized_users(conn)
         conn.close()
         return
 
     with conn:
         conn.executescript("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            phone_number TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            is_active INTEGER DEFAULT 1,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
         CREATE TABLE IF NOT EXISTS categories (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT UNIQUE NOT NULL,
@@ -228,6 +298,9 @@ def init_db():
             status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK(status IN ('COMPLETED', 'CANCELLED')),
             cancel_reason TEXT DEFAULT NULL,
             notes TEXT DEFAULT NULL,
+            created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_by_username TEXT DEFAULT NULL,
+            created_by_phone TEXT DEFAULT NULL,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             synced_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
@@ -254,12 +327,27 @@ def init_db():
             staff_name TEXT DEFAULT NULL,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
+        """)
 
+        existing_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(orders)").fetchall()
+        }
+        if "created_by_user_id" not in existing_cols:
+            conn.execute("ALTER TABLE orders ADD COLUMN created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL")
+        if "created_by_username" not in existing_cols:
+            conn.execute("ALTER TABLE orders ADD COLUMN created_by_username TEXT DEFAULT NULL")
+        if "created_by_phone" not in existing_cols:
+            conn.execute("ALTER TABLE orders ADD COLUMN created_by_phone TEXT DEFAULT NULL")
+
+        conn.executescript("""
+        CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone_number);
         CREATE INDEX IF NOT EXISTS idx_orders_date ON orders(order_date);
         CREATE INDEX IF NOT EXISTS idx_orders_client_id ON orders(client_order_id);
+        CREATE INDEX IF NOT EXISTS idx_orders_created_by ON orders(created_by_user_id);
         CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
         CREATE INDEX IF NOT EXISTS idx_menu_items_category ON menu_items(category_id);
         """)
+        sync_authorized_users(conn)
     conn.close()
 
 

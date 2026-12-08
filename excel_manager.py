@@ -100,11 +100,13 @@ def create_monthly_sheet_template(wb, sheet_name, start_date_str, days=31):
 
     return ws
 
-def sync_orders_to_excel(excel_path=ACCOUNTS_EXCEL_PATH):
+def sync_orders_to_excel(excel_path=None):
     """
     Safely synchronizes daily sales and food costs from SQLite to the existing
     INDIAN RESTAURANT.xlsx workbook, and appends/updates the ORDER_DETAILS sheet.
     """
+    if excel_path is None:
+        excel_path = ACCOUNTS_EXCEL_PATH
     if not os.path.exists(excel_path):
         if IS_VERCEL and excel_path == ACCOUNTS_EXCEL_PATH and os.path.exists(TEMPLATE_ACCOUNTS_EXCEL_PATH):
             os.makedirs(os.path.dirname(excel_path), exist_ok=True)
@@ -226,7 +228,7 @@ def sync_orders_to_excel(excel_path=ACCOUNTS_EXCEL_PATH):
         "Order No", "Date", "Time", "Food Item", "Category", 
         "Quantity", "Selling Price (Rs)", "Cost Price (Rs)", 
         "Line Total (Rs)", "Line Cost (Rs)", "Gross Profit (Rs)", 
-        "Payment Method", "Status"
+        "Payment Method", "Status", "Created By"
     ]
     
     header_fill = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
@@ -244,7 +246,8 @@ def sync_orders_to_excel(excel_path=ACCOUNTS_EXCEL_PATH):
                oi.unit_sale_price, oi.unit_cost_price,
                oi.line_sale_total, oi.line_cost_total,
                (oi.line_sale_total - oi.line_cost_total) as line_profit,
-               o.payment_method, o.status
+               o.payment_method, o.status,
+               o.created_by_username, o.created_by_phone
         FROM orders o
         JOIN order_items oi ON o.id = oi.order_id
         ORDER BY o.order_date DESC, o.order_time DESC, oi.id ASC
@@ -259,12 +262,17 @@ def sync_orders_to_excel(excel_path=ACCOUNTS_EXCEL_PATH):
     )
 
     for row_idx, r in enumerate(order_rows, start=2):
+        creator_label = "-"
+        if r["created_by_username"] and r["created_by_phone"]:
+            creator_label = f"{r['created_by_username']} ({r['created_by_phone']})"
+        elif r["created_by_username"] or r["created_by_phone"]:
+            creator_label = r["created_by_username"] or r["created_by_phone"]
         data = [
             r["order_number"], r["order_date"], r["order_time"],
             r["item_name"], r["category_name"], r["quantity"],
             r["unit_sale_price"], r["unit_cost_price"],
             r["line_sale_total"], r["line_cost_total"], r["line_profit"],
-            r["payment_method"], r["status"]
+            r["payment_method"], r["status"], creator_label
         ]
         for col_idx, val in enumerate(data, start=1):
             cell = ws_orders.cell(row=row_idx, column=col_idx, value=val)
@@ -274,7 +282,7 @@ def sync_orders_to_excel(excel_path=ACCOUNTS_EXCEL_PATH):
             elif col_idx in [7, 8, 9, 10, 11]:
                 cell.alignment = Alignment(horizontal="right")
                 cell.number_format = '#,##0.00'
-            elif col_idx in [12, 13]:
+            elif col_idx in [12, 13, 14]:
                 cell.alignment = Alignment(horizontal="center")
 
     # Auto-adjust column widths
@@ -398,7 +406,7 @@ def generate_downloadable_export(date_from=None, date_to=None):
 
     # Sheet 3: Full Detailed Orders
     ws_orders = wb.create_sheet(title="Detailed Orders")
-    o_headers = ["Order No", "Date", "Time", "Item Name", "Category", "Quantity", "Selling Price", "Cost Price", "Line Total", "Line Cost", "Gross Profit", "Payment Method"]
+    o_headers = ["Order No", "Date", "Time", "Item Name", "Category", "Quantity", "Selling Price", "Cost Price", "Line Total", "Line Cost", "Gross Profit", "Payment Method", "Created By"]
     ws_orders.append(o_headers)
     for col_num in range(1, len(o_headers) + 1):
         cell = ws_orders.cell(row=1, column=col_num)
@@ -412,7 +420,8 @@ def generate_downloadable_export(date_from=None, date_to=None):
                oi.unit_sale_price, oi.unit_cost_price,
                oi.line_sale_total, oi.line_cost_total,
                (oi.line_sale_total - oi.line_cost_total) as line_profit,
-               o.payment_method
+               o.payment_method,
+               o.created_by_username, o.created_by_phone
         FROM orders o
         JOIN order_items oi ON o.id = oi.order_id
         WHERE o.status = 'COMPLETED'
@@ -428,12 +437,17 @@ def generate_downloadable_export(date_from=None, date_to=None):
 
     cursor.execute(full_order_query, full_params)
     for r in cursor.fetchall():
+        creator_label = "-"
+        if r["created_by_username"] and r["created_by_phone"]:
+            creator_label = f"{r['created_by_username']} ({r['created_by_phone']})"
+        elif r["created_by_username"] or r["created_by_phone"]:
+            creator_label = r["created_by_username"] or r["created_by_phone"]
         ws_orders.append([
             r["order_number"], r["order_date"], r["order_time"],
             r["item_name"], r["category_name"], r["quantity"],
             round(r["unit_sale_price"], 2), round(r["unit_cost_price"], 2),
             round(r["line_sale_total"], 2), round(r["line_cost_total"], 2),
-            round(r["line_profit"], 2), r["payment_method"]
+            round(r["line_profit"], 2), r["payment_method"], creator_label
         ])
 
     for col in ws_orders.columns:

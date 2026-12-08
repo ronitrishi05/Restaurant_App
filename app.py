@@ -16,8 +16,9 @@ import socket
 import shutil
 import threading
 import uuid
-from datetime import datetime, date
-from flask import Flask, request, jsonify, render_template, send_from_directory, send_file, abort
+from datetime import datetime, date, timedelta
+from flask import Flask, request, jsonify, render_template, send_from_directory, send_file, abort, session, g
+from werkzeug.security import check_password_hash
 
 import database
 from database import get_db, DB_PATH
@@ -30,6 +31,17 @@ STATIC_DIR = os.path.join(PUBLIC_DIR, "static")
 app = Flask(__name__, static_folder=STATIC_DIR, static_url_path="/static", template_folder=PUBLIC_DIR)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "restaurant-puri-offline-secret-key-2026")
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50MB max upload
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = database.IS_VERCEL
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=7)
+
+PUBLIC_API_PATHS = {
+    "/api/health",
+    "/api/auth/login",
+    "/api/auth/logout",
+    "/api/auth/me",
+}
 
 BACKUP_DIR = os.path.join(database.RUNTIME_DIR, "backups")
 os.makedirs(BACKUP_DIR, exist_ok=True)
@@ -51,10 +63,45 @@ def ensure_initialized():
         _INITIALIZED = True
 
 
+def get_current_user():
+    """Validates and returns the currently logged-in user from the signed session."""
+    user_id = session.get("user_id")
+    if not user_id:
+        return None
+    conn = get_db()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, username, phone_number, is_active FROM users WHERE id = ?",
+            (user_id,),
+        )
+        row = cursor.fetchone()
+        if not row or row["is_active"] != 1:
+            session.clear()
+            return None
+        return {
+            "id": row["id"],
+            "username": row["username"],
+            "phone_number": row["phone_number"],
+        }
+    finally:
+        conn.close()
+
+
 @app.before_request
 def _init_before_request():
-    if request.path.startswith("/api/") or request.path == "/":
+    if request.path.startswith("/api/") or request.path in ("/", "/login"):
         ensure_initialized()
+
+    if request.path.startswith("/api/") and request.path not in PUBLIC_API_PATHS:
+        user = get_current_user()
+        if not user:
+            return jsonify({
+                "success": False,
+                "error": "Authentication required. Please log in.",
+                "auth_required": True,
+            }), 401
+        g.current_user = user
 
 def get_local_ip():
     """Detects the computer's local Wi-Fi / LAN IP address."""
@@ -128,6 +175,10 @@ def perform_auto_backup():
 def index():
     return send_from_directory(PUBLIC_DIR, "index.html")
 
+@app.route("/login")
+def login_page():
+    return send_from_directory(PUBLIC_DIR, "login.html")
+
 @app.route("/manifest.json")
 def manifest():
     return send_from_directory(PUBLIC_DIR, "manifest.json", mimetype="application/manifest+json")
@@ -136,16 +187,73 @@ def manifest():
 def service_worker():
     return send_from_directory(PUBLIC_DIR, "sw.js", mimetype="application/javascript")
 
+# ==================== AUTHENTICATION APIS ====================
+
+@app.route("/api/auth/login", methods=["POST"])
+def auth_login():
+    data = request.get_json(silent=True) or {}
+    raw_phone = str(data.get("phone_number") or data.get("phone") or "").strip()
+    phone_number = raw_phone.replace(" ", "").replace("-", "")
+    password = str(data.get("password") or "")
+
+    if not phone_number or not password:
+        return jsonify({"success": False, "error": "Phone number and password are required."}), 400
+
+    conn = get_db()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, username, phone_number, password_hash, is_active FROM users WHERE phone_number = ?",
+            (phone_number,),
+        )
+        user_row = cursor.fetchone()
+    finally:
+        conn.close()
+
+    if not user_row or user_row["is_active"] != 1 or not check_password_hash(user_row["password_hash"], password):
+        return jsonify({"success": False, "error": "Invalid phone number or password."}), 401
+
+    session.clear()
+    session.permanent = True
+    session["user_id"] = user_row["id"]
+    session["username"] = user_row["username"]
+    session["phone_number"] = user_row["phone_number"]
+
+    return jsonify({
+        "success": True,
+        "user": {
+            "id": user_row["id"],
+            "username": user_row["username"],
+            "phone_number": user_row["phone_number"],
+        },
+    })
+
+@app.route("/api/auth/logout", methods=["POST"])
+def auth_logout():
+    session.clear()
+    return jsonify({"success": True, "message": "Logged out successfully."})
+
+@app.route("/api/auth/me", methods=["GET"])
+def auth_me():
+    user = get_current_user()
+    if not user:
+        return jsonify({"success": False, "authenticated": False, "error": "Not authenticated."}), 401
+    return jsonify({"success": True, "authenticated": True, "user": user})
+
 # ==================== SYSTEM & HEALTH APIS ====================
 
 @app.route("/api/health", methods=["GET"])
 def health():
-    return jsonify({
+    user = get_current_user()
+    payload = {
         "status": "online",
         "timestamp": datetime.now().isoformat(),
-        "server_ip": get_local_ip(),
-        "port": 5000
-    })
+        "authenticated": bool(user),
+    }
+    if user:
+        payload["server_ip"] = get_local_ip()
+        payload["port"] = 5000
+    return jsonify(payload)
 
 @app.route("/api/system-info", methods=["GET"])
 def system_info():
@@ -282,24 +390,35 @@ def generate_order_number(conn, order_date_str):
     count = cursor.fetchone()[0] + 1
     return f"ORD-{compact_date}-{count:04d}"
 
-def process_single_order(conn, order_data):
+def process_single_order(conn, order_data, current_user=None):
     """
     Inserts a single order inside an active transaction.
     Protects against duplicate submission via client_order_id.
+    Automatically records the logged-in user who created the order.
     """
     cursor = conn.cursor()
     client_order_id = order_data.get("client_order_id") or str(uuid.uuid4())
 
     # Check for duplicate order
-    cursor.execute("SELECT id, order_number FROM orders WHERE client_order_id = ?", (client_order_id,))
+    cursor.execute(
+        "SELECT id, order_number, created_by_username, created_by_phone FROM orders WHERE client_order_id = ?",
+        (client_order_id,),
+    )
     existing = cursor.fetchone()
     if existing:
         return {
             "status": "already_exists",
             "order_id": existing["id"],
             "order_number": existing["order_number"],
+            "created_by_username": existing["created_by_username"],
+            "created_by_phone": existing["created_by_phone"],
             "message": "Order already recorded."
         }
+
+    creator = current_user if current_user is not None else getattr(g, "current_user", None)
+    created_by_user_id = creator["id"] if creator else None
+    created_by_username = creator["username"] if creator else None
+    created_by_phone = creator["phone_number"] if creator else None
 
     now = datetime.now()
     order_date = order_data.get("order_date") or now.strftime("%Y-%m-%d")
@@ -349,9 +468,14 @@ def process_single_order(conn, order_data):
         INSERT INTO orders (
             client_order_id, order_number, order_date, order_time,
             total_sale, total_cost, gross_profit, payment_method,
-            status, notes, synced_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'COMPLETED', ?, CURRENT_TIMESTAMP)
-    """, (client_order_id, order_number, order_date, order_time, total_sale, total_cost, gross_profit, payment_method, notes))
+            status, notes, created_by_user_id, created_by_username, created_by_phone,
+            synced_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'COMPLETED', ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    """, (
+        client_order_id, order_number, order_date, order_time,
+        total_sale, total_cost, gross_profit, payment_method,
+        notes, created_by_user_id, created_by_username, created_by_phone
+    ))
 
     order_id = cursor.lastrowid
 
@@ -371,7 +495,9 @@ def process_single_order(conn, order_data):
         "total_sale": total_sale,
         "total_cost": total_cost,
         "gross_profit": gross_profit,
-        "payment_method": payment_method
+        "payment_method": payment_method,
+        "created_by_username": created_by_username,
+        "created_by_phone": created_by_phone
     }
 
 @app.route("/api/orders", methods=["POST"])
@@ -381,6 +507,7 @@ def create_order():
     Guarantees idempotency and deduplication.
     """
     payload = request.get_json() or {}
+    current_user = getattr(g, "current_user", None)
     conn = get_db()
 
     # Check if batch synchronization
@@ -390,7 +517,7 @@ def create_order():
             with conn:
                 for single_ord in payload["orders"]:
                     try:
-                        res = process_single_order(conn, single_ord)
+                        res = process_single_order(conn, single_ord, current_user=current_user)
                         results.append({"client_order_id": single_ord.get("client_order_id"), "result": res})
                     except Exception as sub_e:
                         results.append({"client_order_id": single_ord.get("client_order_id"), "error": str(sub_e)})
@@ -401,7 +528,7 @@ def create_order():
     # Single order
     try:
         with conn:
-            res = process_single_order(conn, payload)
+            res = process_single_order(conn, payload, current_user=current_user)
         return jsonify({"success": True, "order": res})
     except ValueError as ve:
         return jsonify({"success": False, "error": str(ve)}), 400
@@ -421,7 +548,9 @@ def get_orders():
     query = """
         SELECT id, client_order_id, order_number, order_date, order_time,
                total_sale, total_cost, gross_profit, payment_method,
-               status, cancel_reason, notes, created_at
+               status, cancel_reason, notes,
+               created_by_user_id, created_by_username, created_by_phone,
+               created_at
         FROM orders
         WHERE 1=1
     """
@@ -530,7 +659,8 @@ def dashboard_stats():
 
     # Recent 5 orders today
     cursor.execute("""
-        SELECT id, order_number, order_time, total_sale, total_cost, gross_profit, payment_method, status
+        SELECT id, order_number, order_time, total_sale, total_cost, gross_profit,
+               payment_method, status, created_by_username, created_by_phone
         FROM orders
         WHERE order_date = ?
         ORDER BY id DESC
